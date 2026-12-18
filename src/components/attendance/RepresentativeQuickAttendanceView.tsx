@@ -32,6 +32,7 @@ import {
 } from '../../types';
 import { getTodayShamsi, getShamsiDayOfWeekName, subtractDaysShamsi, getConsolidatedSessionLog, normalizeShamsiDateStr, toEnglishDigits } from '../../lib/jalali';
 import { resolveAttendanceRules } from '../../lib/attendanceRules';
+import { StudentAvatar } from '../common/StudentAvatar';
 
 interface RepresentativeQuickAttendanceViewProps {
   onNavigateTab?: (tab: string, studentId?: string) => void;
@@ -965,6 +966,12 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
                           <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-black flex items-center justify-center shrink-0">
                             {idx + 1}
                           </span>
+                          <StudentAvatar
+                            photoUrl={st.photoUrl || (st as any).photo}
+                            name={st.name}
+                            className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 font-black text-xs border border-indigo-100"
+                            fallback={(st.name || 'ط').charAt(0)}
+                          />
                           <div>
                             <h4 className="text-xs sm:text-sm font-black text-slate-900">
                               {st.name}

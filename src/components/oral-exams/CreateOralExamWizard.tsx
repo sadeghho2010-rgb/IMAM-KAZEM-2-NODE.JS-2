@@ -52,6 +52,7 @@ import { cn } from '../../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import ShamsiDatePicker from '../ShamsiDatePicker';
 import { useIsAdminMobile } from '../admin/mobile/AdminMobileContext';
+import { StudentAvatar } from '../common/StudentAvatar';
 
 interface CreateOralExamWizardProps {
   students: Student[];
@@ -2664,13 +2665,13 @@ export default function CreateOralExamWizard({
 
                     {/* Student Info Box */}
                     <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex items-center gap-4">
-                      <div className="w-16 h-20 rounded-lg bg-slate-200 border border-slate-300 overflow-hidden flex items-center justify-center shrink-0">
-                        {student?.photoUrl ? (
-                          <img src={student.photoUrl} alt={rec.studentName} className="w-full h-full object-cover" />
-                        ) : (
-                          <span className="text-[11px] text-slate-400 font-bold">محل عکس</span>
-                        )}
-                      </div>
+                      <StudentAvatar
+                        eager
+                        photoUrl={student?.photoUrl || (student as any)?.photo}
+                        name={rec.studentName}
+                        className="w-16 h-20 rounded-lg bg-slate-200 border border-slate-300"
+                        fallback={<span className="text-[11px] text-slate-400 font-bold">محل عکس</span>}
+                      />
 
                       <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 flex-1">
                         <div><b>نام و نام خانوادگی:</b> <span className="font-extrabold text-sm text-slate-900">{rec.studentName}</span></div>
@@ -2826,13 +2827,25 @@ export default function CreateOralExamWizard({
                       .map((stId, idx) => {
                         const rec = recordsMap[stId];
                         if (!rec) return null;
+                        const student = studentsMap.get(stId);
                         return (
                           <tr key={stId} className="hover:bg-slate-50">
                             <td className="p-2.5 text-center text-slate-400">{idx + 1}</td>
                             <td className="p-2.5 text-center font-mono font-bold text-slate-900 text-sm bg-slate-50">
                               {rec.examTime}
                             </td>
-                            <td className="p-2.5 font-bold text-slate-900">{rec.studentName}</td>
+                            <td className="p-2.5 font-bold text-slate-900">
+                              <div className="flex items-center gap-2">
+                                <StudentAvatar
+                                  eager
+                                  photoUrl={student?.photoUrl || (student as any)?.photo}
+                                  name={rec.studentName}
+                                  className="w-8 h-10 rounded-md bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-500"
+                                  fallback={(rec.studentName || 'ط').charAt(0)}
+                                />
+                                <span>{rec.studentName}</span>
+                              </div>
+                            </td>
                             <td className="p-2.5 text-slate-500">{rec.grade || targetGrade}</td>
                             {hasFiqh && (
                               <td className="p-2.5 text-slate-700">

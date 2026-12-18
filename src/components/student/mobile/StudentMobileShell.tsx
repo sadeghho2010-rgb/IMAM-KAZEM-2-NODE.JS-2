@@ -15,6 +15,7 @@ import { cn } from '../../../lib/utils';
 import { getTodayShamsi, getShamsiDayOfWeekName } from '../../../lib/jalali';
 import { PWAInstallButton } from '../../PWAInstallButton';
 import AnnouncementCenter from '../../common/AnnouncementCenter';
+import { StudentAvatar } from '../../common/StudentAvatar';
 import {
   GlyphHome,
   GlyphStudyBook,
@@ -219,6 +220,7 @@ export const StudentMobileShell: React.FC<StudentMobileShellProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [studentPhotoUrl, setStudentPhotoUrl] = useState<string>('');
 
   const todayShamsi = useMemo(() => getTodayShamsi(), []);
   const todayDayName = useMemo(() => getShamsiDayOfWeekName(todayShamsi), [todayShamsi]);
@@ -262,6 +264,44 @@ export const StudentMobileShell: React.FC<StudentMobileShellProps> = ({
       active = false;
       unsub();
       window.removeEventListener('app_data_change', handleEvt);
+    };
+  }, [currentUser]);
+
+  // Resolve logged-in student's own photoUrl for the header square avatar
+  useEffect(() => {
+    let active = true;
+    const matchPhoto = (allStudents: any[]) => {
+      if (!active || !Array.isArray(allStudents)) return;
+      const sId = String(currentUser?.studentId || currentUser?.linkedStudentId || currentUser?.id || '').trim();
+      const uName = String(currentUser?.username || '').trim().toLowerCase();
+      const matched = allStudents.find(
+        (s: any) =>
+          s &&
+          ((sId && String(s.id) === sId) ||
+            (uName &&
+              (String(s.nationalId || '').trim().toLowerCase() === uName ||
+                String(s.studentCode || '').trim().toLowerCase() === uName)))
+      );
+      const url = matched?.photoUrl || (currentUser as any)?.photoUrl || '';
+      if (url) setStudentPhotoUrl(url);
+    };
+    const loadPhoto = async () => {
+      try {
+        const snap = await localDb.getLocalDocsSnapshot<any>('students');
+        if (snap && snap.length > 0) matchPhoto(snap);
+        const fresh = await localDb.getDocs<any>('students');
+        if (fresh && fresh.length > 0) matchPhoto(fresh);
+      } catch (err) {
+        console.warn('[StudentMobileShell] Could not load student photo:', err);
+      }
+    };
+    void loadPhoto();
+    const unsub = localDb.subscribe(() => void loadPhoto());
+    window.addEventListener('collection_change_students', loadPhoto);
+    return () => {
+      active = false;
+      unsub();
+      window.removeEventListener('collection_change_students', loadPhoto);
     };
   }, [currentUser]);
 
@@ -331,9 +371,12 @@ export const StudentMobileShell: React.FC<StudentMobileShellProps> = ({
               <span>بازگشت</span>
             </motion.button>
           ) : (
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-slate-950 via-indigo-900 to-teal-700 text-white font-black text-sm flex items-center justify-center shrink-0 shadow-sm border border-indigo-400/30">
-              {displayName[0] || 'ط'}
-            </div>
+            <StudentAvatar
+              photoUrl={studentPhotoUrl || (currentUser as any)?.photoUrl}
+              name={displayName}
+              className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-slate-950 via-indigo-900 to-teal-700 text-white font-black text-sm shadow-sm border border-indigo-400/30"
+              fallback={displayName[0] || 'ط'}
+            />
           )}
 
           <div className="min-w-0 flex-1 flex items-center gap-2">

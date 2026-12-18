@@ -54,6 +54,7 @@ import { GradeAwareStudentPicker, normalizeGradeKey } from './programs/GradeAwar
 import { SearchableTeacherSelect, normalizeTeacherSearchText } from './programs/SearchableTeacherSelect';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileHorizontalTabs, MobileSearchFilterBar } from './admin/mobile/MobileModulePrimitives';
+import { StudentAvatar } from './common/StudentAvatar';
 
 export const GRADE_FILTER_OPTIONS = [
   { id: 'all', label: 'نمایش کلیه پایه‌ها' },
@@ -998,7 +999,20 @@ export default function Programs() {
         <div class="Section1">
     `;
 
+    const escapeHtmlAttr = (val: string) =>
+      val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
     targetEvalStudents.forEach((st, idx) => {
+      const rawPhoto = String(st.photoUrl || (st as any).photo || (st as any).image || (st as any).avatar || '').trim();
+      const resolvedPhoto = rawPhoto
+        ? (/^https?:\/\//i.test(rawPhoto) || /^data:image\//i.test(rawPhoto)
+            ? rawPhoto
+            : (typeof window !== 'undefined' && rawPhoto.startsWith('/') ? `${window.location.origin}${rawPhoto}` : rawPhoto))
+        : '';
+      const photoCellHtml = resolvedPhoto
+        ? `<img src="${escapeHtmlAttr(resolvedPhoto)}" alt="${escapeHtmlAttr(st.name || '')}" style="width: 58px; height: 70px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 6px; display: block; margin: 0 auto;" />`
+        : `<div style="width: 58px; height: 70px; border: 1px dashed #94a3b8; line-height: 70px; font-size: 8.5pt; color: #94a3b8; text-align: center; margin: 0 auto; background: #ffffff;">محل عکس</div>`;
+
       htmlStr += `
         <div class="page-student">
           <div class="header-title">بسمه‌تعالی - فرم ارزیابی تربیتی و علمی طلبه</div>
@@ -1006,6 +1020,9 @@ export default function Programs() {
 
           <table class="info-table">
             <tr>
+              <td rowspan="3" style="width: 74px; text-align: center; vertical-align: middle; background: #ffffff;">
+                ${photoCellHtml}
+              </td>
               <td colspan="2" style="font-weight: bold; color: #1e3a8a; font-size: 11.5pt;">
                 ${honorificText}
               </td>
@@ -6657,17 +6674,25 @@ export default function Programs() {
                       <div className="text-[10px] text-slate-500">{evalPeriodTitle}</div>
                     </div>
 
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] space-y-1">
-                      <div className="font-black text-indigo-900">
-                        {evalHonorificPattern.replace('{{استاد}}', targetEvalProgram?.teacher || 'استاد غلامی')}
-                      </div>
-                      <div className="flex items-center justify-between text-slate-700">
-                        <span>نام طلبه: <strong>{targetEvalStudents[0]?.name || 'علی حسینی'}</strong></span>
-                        <span>درس: <strong>{targetEvalProgram?.title || 'رسائل'}</strong></span>
-                      </div>
-                      <div className="flex items-center justify-between text-slate-500 text-[10px]">
-                        <span>پایه: {targetEvalStudents[0]?.grade || targetEvalProgram?.grade || '۷'}</span>
-                        <span>زمان: {targetEvalProgram?.time || '۰۸:۰۰ الی ۰۹:۰۰'}</span>
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] flex items-center gap-2.5">
+                      <StudentAvatar
+                        photoUrl={targetEvalStudents[0]?.photoUrl || (targetEvalStudents[0] as any)?.photo || (targetEvalStudents[0] as any)?.image || (targetEvalStudents[0] as any)?.avatar}
+                        name={targetEvalStudents[0]?.name || 'علی حسینی'}
+                        className="w-11 h-14 rounded-lg border border-slate-300 bg-indigo-100 text-indigo-900 font-black text-sm"
+                        fallback={(targetEvalStudents[0]?.name || 'ع').charAt(0)}
+                      />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="font-black text-indigo-900">
+                          {evalHonorificPattern.replace('{{استاد}}', targetEvalProgram?.teacher || 'استاد غلامی')}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-slate-700">
+                          <span>نام طلبه: <strong>{targetEvalStudents[0]?.name || 'علی حسینی'}</strong></span>
+                          <span>درس: <strong>{targetEvalProgram?.title || 'رسائل'}</strong></span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-slate-500 text-[10px]">
+                          <span>پایه: {targetEvalStudents[0]?.grade || targetEvalProgram?.grade || '۷'}</span>
+                          <span>زمان: {targetEvalProgram?.time || '۰۸:۰۰ الی ۰۹:۰۰'}</span>
+                        </div>
                       </div>
                     </div>
 
@@ -6803,7 +6828,7 @@ export default function Programs() {
         {targetEvalProgram && targetEvalStudents.map((student, idx) => {
           const teacherName = targetEvalProgram.teacher || 'استاد محترم';
           const honorificText = evalHonorificPattern.replace('{{استاد}}', teacherName);
-          const studentPhoto = (student as any).photo || (student as any).image || (student as any).avatar;
+          const studentPhoto = student.photoUrl || (student as any).photo || (student as any).image || (student as any).avatar;
 
           return (
             <div
@@ -6821,17 +6846,13 @@ export default function Programs() {
 
                 {/* Info Card with Student Photo */}
                 <div className="bg-slate-50 border-2 border-slate-800 p-2.5 rounded-xl flex items-center gap-3">
-                  {studentPhoto ? (
-                    <img
-                      src={studentPhoto}
-                      alt={student.name}
-                      className="w-14 h-16 object-cover rounded-lg border border-slate-400 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-14 h-16 rounded-lg bg-indigo-100 border border-indigo-300 flex items-center justify-center font-black text-indigo-900 text-lg shrink-0">
-                      {student.name ? student.name.charAt(0) : '؟'}
-                    </div>
-                  )}
+                  <StudentAvatar
+                    photoUrl={studentPhoto}
+                    name={student.name}
+                    eager
+                    className="w-14 h-16 rounded-lg border border-slate-400 bg-indigo-100 text-indigo-900 font-black text-lg"
+                    fallback={student.name ? student.name.charAt(0) : '؟'}
+                  />
 
                   <div className="flex-1 text-xs space-y-1">
                     <div className="font-black text-indigo-950 text-sm border-b border-slate-300 pb-1">

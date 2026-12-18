@@ -30,6 +30,7 @@ import {
 } from '../../lib/jalali';
 import { StudentSelfReportingModal } from '../attendance/StudentSelfReportingModal';
 import { AnimatedRingGauge } from './mobile/AnimatedRingGauge';
+import { StudentAvatar } from '../common/StudentAvatar';
 import {
   GlyphHome,
   GlyphStudyBook,
@@ -494,9 +495,12 @@ export const StudentMobilePanel: React.FC<StudentMobilePanelProps> = ({
       {!isInsideShell && (
         <div className="bg-slate-950 text-white px-3.5 py-3 rounded-2xl flex items-center justify-between gap-2 shadow-md">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-teal-500 flex items-center justify-center font-black text-sm shrink-0">
-              {displayName[0] || 'ط'}
-            </div>
+            <StudentAvatar
+              photoUrl={matchedStudent?.photoUrl || (currentUser as any)?.photoUrl}
+              name={displayName}
+              className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-teal-500 font-black text-sm"
+              fallback={displayName[0] || 'ط'}
+            />
             <div className="min-w-0">
               <div className="text-xs font-black truncate">{displayName}</div>
               <div className="text-[10px] text-slate-300 truncate">

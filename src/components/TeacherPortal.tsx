@@ -33,6 +33,7 @@ import { useAuth } from '../context/AuthContext';
 import { localDb, CollectionName } from '../lib/localDb';
 import { emitSaveConfirmation } from '../lib/saveFeedback';
 import AnnouncementCenter from './common/AnnouncementCenter';
+import { StudentAvatar } from './common/StudentAvatar';
 import { 
   Teacher, 
   Program, 
@@ -1460,17 +1461,12 @@ export default function TeacherPortal() {
                           {/* Student Header */}
                           <div className="flex items-center justify-between flex-wrap gap-2">
                             <div className="flex items-center gap-2.5">
-                              <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-700 font-black text-sm flex items-center justify-center border border-indigo-100 overflow-hidden">
-                                {(student.photoUrl || (student as any).photo) ? (
-                                  <img 
-                                    src={student.photoUrl || (student as any).photo} 
-                                    alt={student.name} 
-                                    className="w-full h-full object-cover rounded-2xl" 
-                                  />
-                                ) : (
-                                  student.name[0] || 'ط'
-                                )}
-                              </div>
+                              <StudentAvatar
+                                photoUrl={student.photoUrl || (student as any).photo}
+                                name={student.name}
+                                className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-700 font-black text-sm border border-indigo-100"
+                                fallback={student.name?.[0] || 'ط'}
+                              />
                               <div>
                                 <h4 className="text-sm font-black text-slate-900">
                                   {student.name}

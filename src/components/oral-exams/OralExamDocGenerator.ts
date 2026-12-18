@@ -82,9 +82,17 @@ export const exportOralExamA5WordDoc = (
 
   let pagesHtml = '';
 
+  const escapeHtmlAttr = (val: string) =>
+    val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
   sortedRecords.forEach((rec, idx) => {
     const student = studentsMap.get(rec.studentId);
-    const photoUrl = student?.photoUrl || '';
+    const rawPhoto = String(student?.photoUrl || (student as any)?.photo || '').trim();
+    const photoUrl = rawPhoto
+      ? (/^https?:\/\//i.test(rawPhoto) || /^data:image\//i.test(rawPhoto)
+          ? rawPhoto
+          : (typeof window !== 'undefined' && rawPhoto.startsWith('/') ? `${window.location.origin}${rawPhoto}` : rawPhoto))
+      : '';
     const phone = rec.phone || student?.phone || 'ثبت نشده';
     const grade = rec.grade || student?.grade || period.grade || '-';
 
@@ -118,7 +126,7 @@ export const exportOralExamA5WordDoc = (
         <table style="width: 100%; border: 1px solid #cbd5e1; border-collapse: collapse; margin-bottom: 15px; background-color: #f8fafc;">
           <tr>
             <td style="width: 90px; text-align: center; padding: 10px; border-left: 1px solid #cbd5e1; vertical-align: middle;">
-              ${photoUrl ? `<img src="${photoUrl}" style="width: 75px; height: 95px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 4px;" alt="عکس طلبه" />` 
+              ${photoUrl ? `<img src="${escapeHtmlAttr(photoUrl)}" style="width: 75px; height: 95px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 4px;" alt="${escapeHtmlAttr(rec.studentName || 'عکس طلبه')}" />` 
                          : `<div style="width: 75px; height: 95px; border: 1px dashed #94a3b8; line-height: 95px; font-size: 11px; color: #94a3b8; text-align: center; background-color: #fff;">محل عکس</div>`}
             </td>
             <td style="padding: 10px 15px; vertical-align: middle;">

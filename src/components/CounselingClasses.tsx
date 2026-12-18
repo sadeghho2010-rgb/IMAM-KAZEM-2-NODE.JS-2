@@ -53,6 +53,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ShamsiDatePicker } from './ShamsiDatePicker';
 import CounselingReportsTab from './counseling/CounselingReportsTab';
 import { exportElementToPdf } from '../lib/pdfExport';
+import { StudentAvatar } from './common/StudentAvatar';
 import { 
   getTodayShamsi, 
   parseShamsiDate, 
@@ -117,6 +118,7 @@ interface StudentBatchRow {
   studentId: string;
   studentName: string;
   grade: string;
+  photoUrl?: string;
   participationScore: CounselingScore | '';
   researchScore: CounselingScore | '';
   counselorFeedback: string;
@@ -362,6 +364,7 @@ export default function CounselingClasses() {
       studentId: s.id,
       studentName: s.name,
       grade: s.grade || selectedProg.grade || 'پایه ۷',
+      photoUrl: s.photoUrl || (s as any).photo,
       participationScore: 'الف',
       researchScore: 'الف',
       counselorFeedback: ''
@@ -393,6 +396,7 @@ export default function CounselingClasses() {
         studentId: s.id,
         studentName: s.name,
         grade: s.grade || prog.grade || 'پایه ۷',
+        photoUrl: s.photoUrl || (s as any).photo,
         participationScore: 'الف',
         researchScore: 'الف',
         counselorFeedback: ''
@@ -2236,7 +2240,15 @@ export default function CounselingClasses() {
                       {batchStudentsList.map((row, idx) => (
                         <div key={row.studentId} className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-black text-slate-900 truncate">{row.studentName}</span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <StudentAvatar
+                                photoUrl={row.photoUrl}
+                                name={row.studentName}
+                                className="w-8 h-8 rounded-xl bg-amber-50 text-amber-800 font-black text-xs border border-amber-200"
+                                fallback={(row.studentName || 'ط').charAt(0)}
+                              />
+                              <span className="text-xs font-black text-slate-900 truncate">{row.studentName}</span>
+                            </div>
                             <span className="text-[10px] px-2 py-0.5 bg-white border border-slate-200 text-slate-600 rounded-md font-bold shrink-0">
                               {row.grade}
                             </span>
@@ -2307,7 +2319,17 @@ export default function CounselingClasses() {
                         <tbody className="divide-y divide-slate-100">
                           {batchStudentsList.map((row, idx) => (
                             <tr key={row.studentId} className="hover:bg-amber-50/20">
-                              <td className="p-2.5 font-bold text-slate-900">{row.studentName}</td>
+                              <td className="p-2.5 font-bold text-slate-900">
+                                <div className="flex items-center gap-2">
+                                  <StudentAvatar
+                                    photoUrl={row.photoUrl}
+                                    name={row.studentName}
+                                    className="w-8 h-8 rounded-xl bg-amber-50 text-amber-800 font-black text-xs border border-amber-200"
+                                    fallback={(row.studentName || 'ط').charAt(0)}
+                                  />
+                                  <span className="truncate">{row.studentName}</span>
+                                </div>
+                              </td>
                               <td className="p-2.5">
                                 <span className="text-[10px] px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded">
                                   {row.grade}

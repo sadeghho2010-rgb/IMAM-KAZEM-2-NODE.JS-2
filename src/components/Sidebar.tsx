@@ -54,6 +54,7 @@ import { useAuth } from '../context/AuthContext';
 import { localDb } from '../lib/localDb';
 import { StudentRequest, AnomalyLog, GlobalRequestsConfig, WorkflowItem } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
+import { StudentAvatar } from './common/StudentAvatar';
 
 interface SidebarProps {
   activeTab: string;
@@ -396,6 +397,63 @@ export default function Sidebar({ activeTab, setActiveTab, isOpen, onToggle, onO
       window.removeEventListener('student_requests_updated', handleReqUpdate);
       window.removeEventListener('workflow_items_updated', handleReqUpdate);
       clearInterval(interval);
+    };
+  }, [currentUser]);
+
+  // Resolve logged-in student's own photoUrl for the desktop sidebar profile avatar square
+  const [myPhotoUrl, setMyPhotoUrl] = React.useState<string>('');
+  React.useEffect(() => {
+    const directPhoto = String((currentUser as any)?.photoUrl || '').trim();
+    const isStudentUser = Boolean(
+      currentUser && (
+        currentUser.level === 3 ||
+        currentUser.role === 'student' ||
+        currentUser.role === 'class_representative' ||
+        currentUser.studentId ||
+        currentUser.linkedStudentId
+      )
+    );
+    if (!isStudentUser) {
+      setMyPhotoUrl(directPhoto);
+      return;
+    }
+
+    let active = true;
+    const matchPhoto = (allStudents: any[]) => {
+      if (!active || !Array.isArray(allStudents)) return;
+      const sId = String(currentUser?.studentId || currentUser?.linkedStudentId || currentUser?.id || '').trim();
+      const uName = String(currentUser?.username || '').trim().toLowerCase();
+      const matched = allStudents.find(
+        (s: any) =>
+          s &&
+          ((sId && String(s.id) === sId) ||
+            (uName &&
+              (String(s.nationalId || '').trim().toLowerCase() === uName ||
+                String(s.studentCode || '').trim().toLowerCase() === uName)))
+      );
+      const url = String(matched?.photoUrl || (matched as any)?.photo || directPhoto || '').trim();
+      setMyPhotoUrl(url);
+    };
+
+    const loadPhoto = async () => {
+      try {
+        const snap = await localDb.getLocalDocsSnapshot<any>('students');
+        if (snap && snap.length > 0) matchPhoto(snap);
+        const fresh = await localDb.getDocs<any>('students');
+        if (fresh && fresh.length > 0) matchPhoto(fresh);
+      } catch (err) {
+        console.warn('[Sidebar] Could not load student photo:', err);
+      }
+    };
+
+    void loadPhoto();
+    const unsub = localDb.subscribe(() => void loadPhoto());
+    const handleChange = () => void loadPhoto();
+    window.addEventListener('collection_change_students', handleChange);
+    return () => {
+      active = false;
+      unsub();
+      window.removeEventListener('collection_change_students', handleChange);
     };
   }, [currentUser]);
 
@@ -781,9 +839,12 @@ export default function Sidebar({ activeTab, setActiveTab, isOpen, onToggle, onO
             </div>
 
             <div className="flex items-center gap-2">
-              <div className={cn("w-8 h-8 rounded-xl text-white font-black flex items-center justify-center text-xs shrink-0 shadow-xs", currentUser.avatarBg || 'bg-indigo-600')}>
-                {(currentUser.name || currentUser.fullName || currentUser.username || 'ک')[0]}
-              </div>
+              <StudentAvatar
+                photoUrl={myPhotoUrl}
+                name={currentUser.name || currentUser.fullName || currentUser.username || 'ک'}
+                className={cn("w-8 h-8 rounded-xl text-white font-black text-xs shrink-0 shadow-xs", currentUser.avatarBg || 'bg-indigo-600')}
+                fallback={(currentUser.name || currentUser.fullName || currentUser.username || 'ک')[0]}
+              />
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-black text-slate-900 truncate flex items-center gap-1">
                   <span>{(currentUser.name || currentUser.fullName || currentUser.username || '').split('(')[0]}</span>

@@ -907,25 +907,21 @@ async function handleServePhoto(req: Request, res: Response) {
       return res.status(400).json({ success: false, message: 'شناسه طلبه نامعتبر است.' });
     }
 
-    // Row-level permission check for student-level accounts
+    // Row-level permission check for student-level accounts (regular students & class reps)
     if (isStudentLevelUser(user) && !isAuthorizedForBackupPhotos(user)) {
-      if (isRegularStudentUser(user)) {
-        const ownIds = [user.studentId, user.linkedStudentId, user.id, user.userId]
-          .filter(Boolean)
-          .map((x: any) => String(x).trim());
-        if (!ownIds.includes(studentId)) {
-          return res.status(403).json({
-            success: false,
-            message: 'دسترسی به تصویر سایر طلاب مجاز نیست.',
-          });
-        }
-      } else {
+      const ownIds = [user.studentId, user.linkedStudentId, user.id, user.userId]
+        .filter(Boolean)
+        .map((x: any) => String(x).trim());
+
+      if (!ownIds.includes(studentId)) {
         const visibleStudents = await serverQueryCollection('students', user);
         const canSee = (visibleStudents || []).some((s: any) => String(s?.id) === studentId);
         if (!canSee) {
           return res.status(403).json({
             success: false,
-            message: 'دسترسی به تصویر این طلبه مجاز نیست.',
+            message: isRegularStudentUser(user)
+              ? 'دسترسی به تصویر سایر طلاب مجاز نیست.'
+              : 'دسترسی به تصویر این طلبه مجاز نیست.',
           });
         }
       }

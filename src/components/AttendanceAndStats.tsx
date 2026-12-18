@@ -58,6 +58,7 @@ import { localDb } from '../lib/localDb';
 import { emitSaveConfirmation } from '../lib/saveFeedback';
 import { useAuth } from '../context/AuthContext';
 import { ShamsiDatePicker } from './ShamsiDatePicker';
+import { StudentAvatar } from './common/StudentAvatar';
 import { 
   getTodayShamsi, 
   getShamsiDayOfWeekName, 
@@ -2142,6 +2143,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
       nationalId?: string;
       mobile?: string;
       grade?: string;
+      photoUrl?: string;
       managedClasses: Program[];
       totalSessionsExpected: number;
       recordedSessionsCount: number;
@@ -2222,6 +2224,8 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         const repNatId = st?.nationalId;
         const repGrade = st?.grade || p.grade;
 
+        const repPhoto = st?.photoUrl || (st as any)?.photo;
+
         if (!repMap.has(repKey)) {
           repMap.set(repKey, {
             id: repKey,
@@ -2230,6 +2234,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
             nationalId: repNatId,
             mobile: repMobile,
             grade: repGrade,
+            photoUrl: repPhoto,
             managedClasses: [p],
             totalSessionsExpected: 0,
             recordedSessionsCount: 0,
@@ -2242,6 +2247,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
             item.managedClasses.push(p);
           }
           if (!item.mobile && repMobile) item.mobile = repMobile;
+          if (!item.photoUrl && repPhoto) item.photoUrl = repPhoto;
         }
       });
     });
@@ -2262,6 +2268,8 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
           p.id === u.managedClassId
         );
 
+        const repPhoto = st?.photoUrl || (st as any)?.photo || (u as any)?.photoUrl;
+
         if (!repMap.has(repKey)) {
           repMap.set(repKey, {
             id: repKey,
@@ -2270,6 +2278,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
             nationalId: st?.nationalId || u.username,
             mobile: repMobile,
             grade: st?.grade,
+            photoUrl: repPhoto,
             managedClasses: userProgs,
             totalSessionsExpected: 0,
             recordedSessionsCount: 0,
@@ -2279,6 +2288,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         } else {
           const item = repMap.get(repKey)!;
           if (!item.mobile && repMobile) item.mobile = repMobile;
+          if (!item.photoUrl && repPhoto) item.photoUrl = repPhoto;
           userProgs.forEach(p => {
             if (!item.managedClasses.some(cp => cp.id === p.id)) {
               item.managedClasses.push(p);
@@ -6318,9 +6328,12 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
                             {/* Rep Info */}
                             <div className="flex items-center gap-2 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center font-black text-indigo-700 text-xs shrink-0">
-                                <UserCheck size={16} />
-                              </div>
+                              <StudentAvatar
+                                photoUrl={rep.photoUrl}
+                                name={rep.name}
+                                className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-100 font-black text-indigo-700 text-xs"
+                                fallback={<UserCheck size={16} />}
+                              />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <h3 className="text-xs font-black text-slate-900 truncate">{rep.name}</h3>
@@ -6434,9 +6447,12 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                         <div key={rep.id} className="bg-slate-50/90 rounded-xl p-3 border border-slate-200/90 shadow-2xs space-y-2.5 hover:border-amber-300 transition-all text-xs opacity-90">
                           <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
                             <div className="flex items-center gap-2 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-amber-100/70 border border-amber-200 flex items-center justify-center font-black text-amber-800 text-xs shrink-0">
-                                <UserX size={16} />
-                              </div>
+                              <StudentAvatar
+                                photoUrl={rep.photoUrl}
+                                name={rep.name}
+                                className="w-8 h-8 rounded-lg bg-amber-100/70 border border-amber-200 font-black text-amber-800 text-xs"
+                                fallback={<UserX size={16} />}
+                              />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <h3 className="text-xs font-black text-slate-800 truncate">{rep.name}</h3>
