@@ -39,6 +39,7 @@ import systemRoutes from "./src/routes/systemRoutes";
 import auditRoutes from "./src/routes/auditRoutes";
 import monitoringRoutes from "./src/routes/monitoringRoutes";
 import healthRoutes from "./src/routes/healthRoutes";
+import userPhotosRoutes from "./src/routes/userPhotosRoutes";
 
 // 2. Cross-cutting Infrastructure
 import { logger, requestLogger } from "./src/lib/logger";
@@ -177,6 +178,7 @@ async function startServer() {
   app.use('/api/system', systemRoutes);
   app.use('/api/audit', auditRoutes);
   app.use('/api/monitor', monitoringRoutes);
+  app.use('/api/user-photos', userPhotosRoutes);
   app.use('/api', dataRoutes);
 
   // System Health Check Endpoint

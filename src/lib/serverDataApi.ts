@@ -8,6 +8,7 @@ import {
   getMealPeriodAnnouncementId,
   getStudyPeriodAnnouncementId
 } from './autoAnnouncementHelper';
+import { userPhotoVault } from './userPhotoStore';
 
 // Real-time synchronization event bus & change log buffer
 export interface ServerChangeEvent {
@@ -1225,6 +1226,12 @@ export async function serverSaveDoc(
         } catch (stMrgErr) {}
       }
 
+      // Never persist RAM-hosted virtual photo URLs to the database
+      if (collection === 'students' && typeof finalRecord.photoUrl === 'string' && finalRecord.photoUrl.startsWith('/api/user-photos/')) {
+        finalRecord = { ...finalRecord };
+        delete finalRecord.photoUrl;
+      }
+
       const authoritativeNowIso = new Date().toISOString();
       finalRecord = {
         ...finalRecord,
@@ -2262,7 +2269,7 @@ export async function serverQueryCollection(collection: string, user?: any): Pro
 
   // 3. Super Admins & School Managers have full access across all collections
   if (user.level === 1 || user.role === 'super_admin' || user.role === 'school_manager') {
-    return rawItems;
+    return collection === 'students' ? userPhotoVault.attachVirtualPhotoUrls(rawItems) : rawItems;
   }
 
   // 4. Precompute Context for Teacher / Class Representative / Students collection if needed to avoid N+1 queries
@@ -2330,7 +2337,7 @@ export async function serverQueryCollection(collection: string, user?: any): Pro
     const candidates = context.studentCandidates || getUserIdentityCandidates(user);
     return filtered.map(doc => sanitizeAttendanceDocForUser(doc, user, candidates, context));
   }
-  return filtered;
+  return collection === 'students' ? userPhotoVault.attachVirtualPhotoUrls(filtered) : filtered;
 }
 
 export async function fetchStudentPortalInitData(callerUser: any): Promise<Record<string, any[]>> {

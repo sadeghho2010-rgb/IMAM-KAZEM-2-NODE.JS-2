@@ -273,6 +273,9 @@ export function sanitizeRecordForDb(data: any): any {
   for (const key of Object.keys(data)) {
     const val = data[key];
     if (val === undefined) continue;
+    if (key === 'photoUrl' && typeof val === 'string' && val.startsWith('/api/user-photos/')) {
+      continue;
+    }
     if (typeof val === 'string' && val.startsWith('data:image/') && val.length > 500000) {
       copy[key] = val.substring(0, 100) + '...[photo_truncated]';
       continue;
