@@ -45,9 +45,14 @@ interface StoredPhotoMeta {
 interface PhotoStatusResponse {
   success: boolean;
   storagePath: string;
-  storageMode: 'ram-shm' | 'tmp-fallback' | 'memory-only';
+  storageMode: 'mysql' | 'ram-shm' | 'tmp-fallback' | 'memory-only';
   storageDescription: string;
+  tableReady?: boolean;
+  tableError?: string | null;
   maxBytes: number;
+  maxRowBytes?: number;
+  maxAllowedPacketBytes?: number;
+  lruBytes?: number;
   totalPhotos: number;
   totalBytes: number;
   totalOriginalBytes: number;
@@ -91,6 +96,16 @@ interface UploadSummary {
 
 const MAX_BYTES = 320 * 1024;
 const MAX_RAW_BYTES = 15 * 1024 * 1024;
+const UPLOAD_BATCH_SIZE = 10;
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+function isAllowedImageFile(file: File): boolean {
+  const mime = String(file.type || '').toLowerCase();
+  if (mime) {
+    return ALLOWED_MIME_TYPES.has(mime);
+  }
+  return /\.(jpe?g|png|webp)$/i.test(file.name || '');
+}
 
 function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...(extra || {}) };
@@ -128,14 +143,6 @@ function formatBytes(bytes: number): string {
   return `${Math.round((bytes / (1024 * 1024)) * 100) / 100} MB`;
 }
 
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('خواندن فایل تصویر ناموفق بود.'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function matchStudentByNationalId(students: MinimalStudent[], rawCode: string): MinimalStudent | null {
   const cleanCode = normalizeDigits(rawCode).replace(/[\s\-_]+/g, '');
@@ -271,23 +278,56 @@ export default function UserPhotosManager() {
     return map;
   }, [status?.photos]);
 
-  const uploadSinglePhoto = useCallback(
-    async (file: File, explicitStudentId?: string) => {
-      const dataUrl = await fileToDataUrl(file);
-      const res = await fetch('/api/user-photos/upload', {
+  const uploadBatchMultipart = useCallback(
+    async (items: Array<{ file: File; studentId?: string }>) => {
+      const formData = new FormData();
+      const studentIds = items.map((i) => i.studentId || null);
+      for (const item of items) {
+        formData.append('photos', item.file, item.file.name);
+      }
+      if (items.length === 1 && items[0].studentId) {
+        formData.append('studentId', items[0].studentId);
+      } else if (studentIds.some(Boolean)) {
+        formData.append('studentIds', JSON.stringify(studentIds));
+      }
+
+      const res = await fetch('/api/user-photos/upload-batch', {
         method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: getAuthHeaders(),
         credentials: 'include',
-        body: JSON.stringify({
-          studentId: explicitStudentId,
-          fileName: file.name,
-          dataUrl,
-        }),
+        body: formData,
       });
       const json = await res.json().catch(() => ({}));
       return { ok: res.ok, json };
     },
     []
+  );
+
+  const uploadSinglePhoto = useCallback(
+    async (file: File, explicitStudentId?: string) => {
+      const { ok, json } = await uploadBatchMultipart([{ file, studentId: explicitStudentId }]);
+      const first = Array.isArray(json?.results) ? json.results[0] : null;
+      if (ok && first && first.status === 'matched') {
+        return {
+          ok: true,
+          json: {
+            success: true,
+            replacedPrevious: Boolean(first.replacedPrevious),
+            photo: first.photo,
+            photoUrl: first.photoUrl,
+            message: first.message,
+          },
+        };
+      }
+      return {
+        ok: false,
+        json: {
+          success: false,
+          message: first?.message || json?.message || 'خطا در ذخیره‌سازی عکس',
+        },
+      };
+    },
+    [uploadBatchMultipart]
   );
 
   const handleFilesSelected = useCallback(
@@ -308,7 +348,9 @@ export default function UserPhotosManager() {
             directory = json.students;
             setStudents(directory);
           }
-        } catch {}
+        } catch (err) {
+          console.error('[STORAGE_FAILURE] [UserPhotosManager fetch students]:', err);
+        }
       }
 
       const matchedQueue: Array<{ file: File; student: MinimalStudent }> = [];
@@ -316,8 +358,8 @@ export default function UserPhotosManager() {
       const earlyErrors: string[] = [];
 
       for (const file of rawFiles) {
-        if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
-          earlyErrors.push(`«${file.name}»: فرمت تصویر مجاز نیست.`);
+        if (!isAllowedImageFile(file)) {
+          earlyErrors.push(`«${file.name}»: فقط فرمت‌های JPG, PNG و WebP مجاز هستند.`);
           continue;
         }
         if (file.size > MAX_RAW_BYTES) {
@@ -370,37 +412,58 @@ export default function UserPhotosManager() {
         return;
       }
 
-      // Upload matched files with concurrency = 2 for instant feel & low memory overhead
-      let cursor = 0;
-      const concurrency = Math.min(2, matchedQueue.length);
-
-      const worker = async () => {
-        while (cursor < matchedQueue.length) {
-          const idx = cursor++;
-          const { file, student } = matchedQueue[idx];
-          try {
-            const { ok, json } = await uploadSinglePhoto(file, student.id);
-            if (ok && json?.success) {
-              summary.succeeded += 1;
-              if (json.replacedPrevious) summary.replaced += 1;
-            } else {
-              summary.failed += 1;
-              summary.errors.push(`«${file.name}»: ${json?.message || 'خطا در ذخیره‌سازی'}`);
+      // Send multipart/form-data in batches of 10 sequentially, refreshing status after each batch
+      for (let start = 0; start < matchedQueue.length; start += UPLOAD_BATCH_SIZE) {
+        const batch = matchedQueue.slice(start, start + UPLOAD_BATCH_SIZE);
+        try {
+          const { ok, json } = await uploadBatchMultipart(
+            batch.map((b) => ({ file: b.file, studentId: b.student.id }))
+          );
+          if (ok && json?.success && Array.isArray(json.results)) {
+            const newlyUnmatched: UnmatchedItem[] = [];
+            json.results.forEach((r: any, idx: number) => {
+              const source = batch[idx];
+              if (r?.status === 'matched') {
+                summary.succeeded += 1;
+                if (r.replacedPrevious) summary.replaced += 1;
+              } else if (r?.status === 'unmatched' && source) {
+                summary.unmatched += 1;
+                newlyUnmatched.push({
+                  localId: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                  file: source.file,
+                  previewUrl: URL.createObjectURL(source.file),
+                  extractedCode: r.extractedCode || '',
+                  selectedStudentId: '',
+                  searchQuery: '',
+                  uploading: false,
+                });
+              } else {
+                summary.failed += 1;
+                summary.errors.push(
+                  `«${r?.fileName || source?.file.name || 'عکس'}»: ${r?.message || 'خطا در ذخیره‌سازی'}`
+                );
+              }
+            });
+            if (newlyUnmatched.length > 0) {
+              setUnmatched((prev) => [...newlyUnmatched, ...prev]);
             }
-          } catch {
-            summary.failed += 1;
-            summary.errors.push(`«${file.name}»: خطا در ارتباط با سرور`);
-          } finally {
-            summary.done += 1;
-            setUploadSummary({ ...summary, errors: [...summary.errors] });
+          } else {
+            summary.failed += batch.length;
+            summary.errors.push(json?.message || 'خطا در ارسال بسته عکس‌ها به سرور');
           }
+        } catch (err) {
+          console.error('[STORAGE_FAILURE] [UserPhotosManager upload batch]:', err);
+          summary.failed += batch.length;
+          summary.errors.push('خطا در ارتباط با سرور هنگام ارسال بسته عکس‌ها');
+        } finally {
+          summary.done += batch.length;
+          setUploadSummary({ ...summary, errors: [...summary.errors] });
+          await fetchStatus(true);
         }
-      };
+      }
 
-      await Promise.all(Array.from({ length: concurrency }, () => worker()));
       summary.active = false;
       setUploadSummary({ ...summary, errors: [...summary.errors] });
-      await fetchStatus(true);
 
       if (summary.succeeded > 0) {
         const extra =
@@ -409,13 +472,13 @@ export default function UserPhotosManager() {
             : '';
         showToast(
           'success',
-          `${summary.succeeded} عکس با موفقیت ذخیره شد؛ فایل‌های بالای ۳۲۰KB در پشت‌پرده فشرده می‌شوند.${extra}`
+          `${summary.succeeded} عکس با موفقیت در MySQL ذخیره شد؛ فایل‌های بالای ۳۲۰KB در پشت‌پرده فشرده می‌شوند.${extra}`
         );
       } else if (summary.failed > 0) {
         showToast('error', summary.errors[0] || 'بارگذاری عکس‌ها ناموفق بود.');
       }
     },
-    [students, uploadSinglePhoto, fetchStatus, showToast]
+    [students, uploadBatchMultipart, fetchStatus, showToast]
   );
 
   const handleAssignUnmatched = useCallback(
@@ -480,8 +543,8 @@ export default function UserPhotosManager() {
 
   const handleReplaceSinglePhoto = useCallback(
     async (file: File, studentId: string) => {
-      if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
-        showToast('error', 'فرمت فایل تصویر مجاز نیست.');
+      if (!isAllowedImageFile(file)) {
+        showToast('error', 'فقط فرمت‌های JPG, PNG و WebP مجاز هستند.');
         return;
       }
       if (file.size > MAX_RAW_BYTES) {
@@ -625,7 +688,7 @@ export default function UserPhotosManager() {
                 مدیریت عکس کاربران (طلاب)
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-6">
-                تشخیص خودکار طلبه براساس کدملی در نام فایل • ذخیره در یک فایل واحد در رم هاست (بدون دیتابیس) • فشرده‌سازی خودکار پشت‌پرده به زیر ۳۲۰ کیلوبایت
+                تشخیص خودکار طلبه براساس کدملی در نام فایل • ذخیره ماندگار در MySQL (جدول student_photos) • فشرده‌سازی خودکار پشت‌پرده به زیر ۳۲۰ کیلوبایت
               </p>
             </div>
           </div>
@@ -669,9 +732,9 @@ export default function UserPhotosManager() {
           </div>
 
           <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3.5">
-            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">حجم فایل واحد در رم</div>
+            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">حجم کل عکس‌ها</div>
             <div className="text-xl font-black text-indigo-700 dark:text-indigo-400 mt-1 dir-ltr text-right">
-              {status ? formatBytes(status.packFileBytes || status.totalBytes) : '—'}
+              {status ? formatBytes(status.totalBytes) : '—'}
             </div>
             {savedBytes > 0 && (
               <div className="text-[10px] font-bold text-emerald-600 mt-0.5">
@@ -700,13 +763,13 @@ export default function UserPhotosManager() {
           <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3.5">
             <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1">
               <HardDrive size={12} />
-              <span>محل ذخیره (بدون دیتابیس)</span>
+              <span>محل ذخیره ماندگار</span>
             </div>
             <div
               className="text-[11px] font-mono font-bold text-slate-700 dark:text-slate-300 mt-1.5 break-all dir-ltr text-left"
               title={status?.storageDescription}
             >
-              {status?.storagePath || '/dev/shm/hosoon_user_photos.pak'}
+              {status?.storagePath || 'MySQL: student_photos'}
             </div>
           </div>
         </div>
@@ -736,7 +799,7 @@ export default function UserPhotosManager() {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/tiff,image/heic,image/bmp"
+            accept="image/jpeg,image/png,image/webp"
             multiple
             className="hidden"
             onChange={(e) => {
@@ -761,7 +824,7 @@ export default function UserPhotosManager() {
         <input
           ref={replaceInputRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/tiff,image/heic,image/bmp"
+          accept="image/jpeg,image/png,image/webp"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -836,15 +899,26 @@ export default function UserPhotosManager() {
           </div>
         )}
 
+        {/* DB Table Warning */}
+        {status && status.tableReady === false && (
+          <div className="flex items-start gap-2.5 px-4 py-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 leading-6">
+            <AlertTriangle size={16} className="shrink-0 text-rose-600 mt-1" />
+            <div>
+              <strong>جدول ذخیره‌سازی آماده نیست:</strong>{' '}
+              {status.tableError || 'جدول student_photos در دیتابیس MySQL در دسترس نیست.'}
+            </div>
+          </div>
+        )}
+
         {/* Storage Notice */}
         <div className="flex items-start gap-2.5 px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 leading-6">
           <HardDrive size={16} className="shrink-0 text-indigo-500 mt-1" />
           <div>
-            <strong>نکته ذخیره‌سازی:</strong> تمام عکس‌ها فقط در{' '}
+            <strong>نکته ذخیره‌سازی:</strong> تمام عکس‌ها به‌صورت ماندگار در{' '}
             <span className="font-mono font-bold text-slate-800 dark:text-slate-100 dir-ltr inline-block">
-              {status?.storagePath || '/dev/shm/hosoon_user_photos.pak'}
+              {status?.storagePath || 'MySQL: student_photos'}
             </span>{' '}
-            (حافظه رم هاست، فایل واحد) نگهداری می‌شوند و هیچ عکسی در دیتابیس ذخیره نمی‌شود. پس از ریست شدن هاست می‌توانید فایل ZIP دانلودشده را استخراج کرده و دوباره در همین بخش بارگذاری کنید تا تمام عکس‌ها به‌صورت خودکار بازیابی شوند.
+            (جدول اختصاصی جدا از سایر داده‌ها) ذخیره می‌شوند و با ریست شدن سرور از بین نمی‌روند. فقط فرمت‌های JPG, PNG و WebP پذیرفته می‌شوند و فایل‌های بالای ۳۲۰KB در پشت‌پرده به زیر ۳۲۰KB فشرده می‌شوند.
           </div>
         </div>
       </div>
@@ -1049,13 +1123,13 @@ export default function UserPhotosManager() {
             <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
               {status && status.totalPhotos > 0
                 ? 'عکسی با این فیلتر یا عبارت جستجو پیدا نشد.'
-                : 'هنوز هیچ عکسی در رم هاست بارگذاری نشده است.'}
+                : 'هنوز هیچ عکسی در پایگاه داده MySQL بارگذاری نشده است.'}
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filteredPhotos.map((photo) => {
-              const imgSrc = `/api/user-photos/image/${encodeURIComponent(photo.studentId)}?v=${photo.version}`;
+              const imgSrc = `/api/user-photos/${encodeURIComponent(photo.studentId)}?v=${photo.version}`;
               const isBusy =
                 photo.compressionStatus === 'pending' || photo.compressionStatus === 'compressing';
               return (
@@ -1184,7 +1258,7 @@ export default function UserPhotosManager() {
               </button>
             </div>
             <img
-              src={`/api/user-photos/image/${encodeURIComponent(previewPhoto.studentId)}?v=${previewPhoto.version}`}
+              src={`/api/user-photos/${encodeURIComponent(previewPhoto.studentId)}?v=${previewPhoto.version}`}
               alt={previewPhoto.studentName}
               className="w-full max-h-[65vh] object-contain rounded-2xl bg-slate-100 dark:bg-slate-800"
             />
@@ -1219,7 +1293,7 @@ export default function UserPhotosManager() {
               </div>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-6">
-              آیا از حذف عکس این طلبه از فایل حافظه رم هاست مطمئن هستید؟
+              آیا از حذف عکس این طلبه از پایگاه داده MySQL مطمئن هستید؟
             </p>
             <div className="flex items-center gap-2 pt-1">
               <button

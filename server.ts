@@ -304,6 +304,15 @@ async function startServer() {
       logger.info('[Monitoring] Zero-overhead monitoring database & retention scheduler initialized.');
     }).catch(() => {});
 
+    // Non-blocking student_photos MySQL table initialization (never blocks or crashes server startup)
+    import('./src/lib/userPhotoStore').then(mod => {
+      mod.userPhotoVault.initStudentPhotosTableAsync().catch(err => {
+        console.error('[STORAGE_FAILURE] [student_photos init]:', err?.message || err);
+      });
+    }).catch(err => {
+      console.error('[STORAGE_FAILURE] [student_photos import]:', err?.message || err);
+    });
+
     // Automated 24-hour audit logs cleanup scheduler (purges logs older than 30 days)
     setInterval(async () => {
       try {
