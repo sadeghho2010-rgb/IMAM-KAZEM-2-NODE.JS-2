@@ -18,6 +18,48 @@ import {
 import { verifyAccessToken, logServerAudit, fetchAllUsersFromStorage, fetchUserByUsername } from '../lib/serverAuth';
 import { MysqlRepository } from '../lib/databaseAbstraction';
 import { logger } from '../lib/logger';
+import { isMasterPinConfigured, hasValidActionPermit } from '../lib/masterPinService';
+
+const ADMIN_FINANCE_COLLECTIONS = new Set<string>([
+  'tuition_records',
+  'tuition_periods',
+  'finance_loans',
+  'loans',
+  'finance_expenses',
+  'finance_operational_expenses',
+  'finance_budget_rows',
+  'finance_student_claims',
+  'finance_grade_mentors',
+  'finance_grade_mentor_periods',
+  'finance_destination_accounts',
+  'finance_claim_categories',
+  'finance_fund_contributions',
+  'finance_teachers_periods',
+  'finance_staff',
+]);
+
+function checkAdminFinancePin(collection: string, callerUser: any, res: Response): boolean {
+  if (!ADMIN_FINANCE_COLLECTIONS.has(collection)) return true;
+  if (!isMasterPinConfigured()) {
+    res.status(403).json({
+      success: false,
+      code: 'MASTER_PIN_NOT_CONFIGURED',
+      message: 'برای دسترسی به APIهای مالی، ابتدا باید متغیر محیطی MASTER_SECURITY_PIN (۸ رقمی) روی سرور تنظیم شود.',
+    });
+    return false;
+  }
+  const callerId = String(callerUser?.id || callerUser?.userId || callerUser?.username || '').trim();
+  if (!callerId || !hasValidActionPermit(callerId, 'enter-finance')) {
+    res.status(403).json({
+      success: false,
+      code: 'MASTER_PIN_REQUIRED',
+      purpose: 'enter-finance',
+      message: 'برای دسترسی به اطلاعات و عملیات مالی، تایید پین کد امنیتی ۸ رقمی در سرور الزامی است.',
+    });
+    return false;
+  }
+  return true;
+}
 
 const router = Router();
 
@@ -548,6 +590,7 @@ router.get('/data/:collection', async (req: Request, res: Response) => {
   if (!authCheck.allowed) {
     return res.status(403).json({ success: false, message: authCheck.reason || 'دسترسی غیرمجاز' });
   }
+  if (!checkAdminFinancePin(collection, callerUser, res)) return;
 
   try {
     const items = await serverQueryCollection(collection, callerUser);
@@ -579,6 +622,7 @@ router.get('/data/:collection/:id', async (req: Request, res: Response) => {
   if (!authCheck.allowed) {
     return res.status(403).json({ success: false, message: authCheck.reason || 'دسترسی غیرمجاز' });
   }
+  if (!checkAdminFinancePin(collection, callerUser, res)) return;
 
   try {
     const item = await serverGetDocByCandidateIds(collection, [id], callerUser);
@@ -616,6 +660,7 @@ router.post('/data/:collection', async (req: Request, res: Response) => {
   if (!authCheck.allowed) {
     return res.status(403).json({ success: false, message: authCheck.reason || 'دسترسی غیرمجاز' });
   }
+  if (!checkAdminFinancePin(collection, callerUser, res)) return;
 
   const studentCheck = await enforceStudentMutationSecurity(collection, data, callerUser, false);
   if (!studentCheck.allowed) {
@@ -673,6 +718,7 @@ router.put('/data/:collection/:id', async (req: Request, res: Response) => {
   if (!authCheck.allowed) {
     return res.status(403).json({ success: false, message: authCheck.reason || 'دسترسی غیرمجاز' });
   }
+  if (!checkAdminFinancePin(collection, callerUser, res)) return;
 
   const studentCheck = await enforceStudentMutationSecurity(collection, data, callerUser, false, id);
   if (!studentCheck.allowed) {
@@ -727,10 +773,32 @@ router.delete('/data/:collection/:id', async (req: Request, res: Response) => {
   if (!authCheck.allowed) {
     return res.status(403).json({ success: false, message: authCheck.reason || 'دسترسی غیرمجاز' });
   }
+  if (!checkAdminFinancePin(collection, callerUser, res)) return;
 
   const studentCheck = await enforceStudentMutationSecurity(collection, { id }, callerUser, true, id);
   if (!studentCheck.allowed) {
     return res.status(studentCheck.status || 403).json({ success: false, message: studentCheck.reason || 'دسترسی غیرمجاز' });
+  }
+
+  // Server-side 8-digit Master PIN enforcement for deleting students or classes/programs
+  if (collection === 'students' || collection === 'programs' || collection === 'classrooms' || collection === 'classes') {
+    const requiredPurpose = collection === 'students' ? 'delete-student' : 'delete-class';
+    const callerId = String(callerUser?.id || callerUser?.userId || callerUser?.username || '').trim();
+    if (!isMasterPinConfigured()) {
+      return res.status(403).json({
+        success: false,
+        code: 'MASTER_PIN_NOT_CONFIGURED',
+        message: 'برای انجام این عملیات، ابتدا باید متغیر محیطی MASTER_SECURITY_PIN (۸ رقمی) روی سرور تنظیم شود.'
+      });
+    }
+    if (!callerId || !hasValidActionPermit(callerId, requiredPurpose)) {
+      return res.status(403).json({
+        success: false,
+        code: 'MASTER_PIN_REQUIRED',
+        purpose: requiredPurpose,
+        message: 'برای این عملیات، تایید پین کد امنیتی ۸ رقمی الزامی است.'
+      });
+    }
   }
 
   try {
@@ -763,6 +831,7 @@ router.post('/data/:collection/batch', async (req: Request, res: Response) => {
   if (!authCheck.allowed) {
     return res.status(403).json({ success: false, message: authCheck.reason || 'دسترسی غیرمجاز' });
   }
+  if (!checkAdminFinancePin(collection, callerUser, res)) return;
 
   const idempotencyKey = String(req.headers['x-idempotency-key'] || req.body?._idempotencyKey || '').trim();
   if (idempotencyKey && processedIdempotencyKeys.has(idempotencyKey)) {

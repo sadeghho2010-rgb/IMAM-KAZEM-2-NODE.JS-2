@@ -12,6 +12,8 @@ import SecurityPinModal from './components/auth/SecurityPinModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { MentorProvider, useMentor } from './context/MentorContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { MasterPinProvider } from './context/MasterPinContext';
+import MasterPinSectionGate from './components/auth/MasterPinSectionGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TabErrorBoundary } from './components/TabErrorBoundary';
 import BugReportModal from './components/BugReportModal';
@@ -535,30 +537,66 @@ function AppContent() {
       case 'presence-hours':
         return <PresenceHours />;
       case 'finance-tuition':
-        return <StudentActivityAndTuition onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — شهریه طلاب">
+            <StudentActivityAndTuition onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'finance-grade-mentors':
-        return <GradeProfessorsCompensation onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — حق‌الزحمه اساتید پایه">
+            <GradeProfessorsCompensation onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'finance-teachers':
-        return <TeachersCompensation onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — حق‌الزحمه اساتید">
+            <TeachersCompensation onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'finance-lunch':
-        return <LunchManagement onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — اطلاعات نهار و شام">
+            <LunchManagement onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'student-meals':
         return <StudentMealReservationView />;
       case 'student-payments':
         return <StudentPaymentsSection onNavigateTab={handleNavigate} />;
       case 'finance-claims':
-        return <ClaimsManagement onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — مطالبات و بدهی‌ها">
+            <ClaimsManagement onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'finance-loans-fund':
-        return <FundAndActiveLoans onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — صندوق قرض‌الحسنه و وام‌ها">
+            <FundAndActiveLoans onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'finance-expenses-reports':
-        return <ExpensesAndReports onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — هزینه‌ها و بیلان مالی">
+            <ExpensesAndReports onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'summary':
         if (isStudentMobile) {
           return <StudentMobileSummary onNavigateTab={handleNavigate} />;
         }
         return <Summary onNavigate={handleNavigate} initialStudentId={selectedStudentIdForTab} />;
       case 'teachers-bank':
-        return <TeachersBank />;
+        return (
+          <MasterPinSectionGate
+            purpose="view-teachers-bank"
+            sectionTitle="بانک اساتید"
+            description="مشاهده مشخصات اساتید در بانک اساتید نیازمند وارد کردن پین کد امنیتی ۸ رقمی است."
+          >
+            <TeachersBank />
+          </MasterPinSectionGate>
+        );
       case 'staff-bank':
         return <StaffBank />;
       case 'teacher-transport':
@@ -592,7 +630,11 @@ function AppContent() {
       case 'db-save-errors':
         return <DbSaveErrorsView />;
       case 'education-financial-report':
-        return <EducationFinancialReportSettings onNavigateTab={handleNavigate} />;
+        return (
+          <MasterPinSectionGate purpose="enter-finance" sectionTitle="بخش مالی — گزارش مالی طلاب">
+            <EducationFinancialReportSettings onNavigateTab={handleNavigate} />
+          </MasterPinSectionGate>
+        );
       case 'held-sessions':
         return <HeldSessionsReport />;
       case 'announcements-management':
@@ -972,12 +1014,14 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <MentorProvider>
-          <GlobalSaveFeedbackOverlay />
-          <MaintenanceOverlayGate>
-            <AppContent />
-          </MaintenanceOverlayGate>
-        </MentorProvider>
+        <MasterPinProvider>
+          <MentorProvider>
+            <GlobalSaveFeedbackOverlay />
+            <MaintenanceOverlayGate>
+              <AppContent />
+            </MaintenanceOverlayGate>
+          </MentorProvider>
+        </MasterPinProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

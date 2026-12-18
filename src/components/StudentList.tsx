@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useMasterPin } from '../context/MasterPinContext';
 import { 
   Plus, 
   Upload, 
@@ -78,6 +79,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
     setShahpooriFilter 
   } = useMentor();
   const { users, currentUser, addUser, updateUser, deleteUser } = useAuth();
+  const { requestMasterPin } = useMasterPin();
   const isAdminMobile = useIsAdminMobile();
   const [selectedStudentForCredentials, setSelectedStudentForCredentials] = useState<Student | null>(null);
   const [showPasswordMap, setShowPasswordMap] = useState<Record<string, boolean>>({});
@@ -876,7 +878,14 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
     const resolvedNatId = getStudentDisplayNationalId(targetStudent);
     const isAlreadyInactive = !isStudentActive(targetStudent);
 
-    // Close modal instantly
+    const pinOk = await requestMasterPin(
+      'delete-student',
+      isAlreadyInactive ? 'تایید حذف کامل طلبه' : 'تایید حذف طلبه',
+      `برای حذف طلبه «${resolvedName}»، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.`
+    );
+    if (!pinOk) return;
+
+    // Close modal instantly after PIN verification
     setStudentToDelete(null);
 
     if (isAlreadyInactive) {
@@ -1034,6 +1043,13 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
   };
 
   const confirmDeleteAllStudents = async () => {
+    const pinOk = await requestMasterPin(
+      'delete-student',
+      'تایید حذف گروهی طلاب',
+      'برای پاکسازی و حذف اطلاعات طلاب، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.'
+    );
+    if (!pinOk) return;
+
     setDeletingAll(true);
     try {
       await localDb.clearCollection('students');
@@ -1052,6 +1068,13 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
       alert('لیستی برای خروجی وجود ندارد');
       return;
     }
+
+    const pinOk = await requestMasterPin(
+      'export-students-excel',
+      'خروجی اکسل مشخصات طلاب',
+      'برای دریافت فایل اکسل مشخصات همه طلاب، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.'
+    );
+    if (!pinOk) return;
 
     const XLSX = await import('xlsx');
 

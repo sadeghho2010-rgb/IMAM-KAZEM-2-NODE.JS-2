@@ -50,6 +50,15 @@ export class StudentController {
     try {
       const { id } = req.params;
       const caller = StudentController.extractCaller(req);
+      const { isMasterPinConfigured, hasValidActionPermit } = await import('../lib/masterPinService');
+      const callerId = String(caller?.id || caller?.userId || caller?.username || '').trim();
+      if (!isMasterPinConfigured() || !callerId || !hasValidActionPermit(callerId, 'delete-student')) {
+        return res.status(403).json({
+          success: false,
+          code: 'MASTER_PIN_REQUIRED',
+          message: 'برای حذف طلبه، تایید پین کد امنیتی ۸ رقمی الزامی است.'
+        });
+      }
       await StudentService.deleteStudent(id, caller);
       return res.status(200).json({ success: true, message: 'پرونده با موفقیت حذف گردید.' });
     } catch (error) {

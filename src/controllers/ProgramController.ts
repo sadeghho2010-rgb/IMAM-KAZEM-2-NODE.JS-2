@@ -54,6 +54,15 @@ export class ProgramController {
     try {
       const { id } = req.params;
       const caller = ProgramController.extractCaller(req);
+      const { isMasterPinConfigured, hasValidActionPermit } = await import('../lib/masterPinService');
+      const callerId = String(caller?.id || caller?.userId || caller?.username || '').trim();
+      if (!isMasterPinConfigured() || !callerId || !hasValidActionPermit(callerId, 'delete-class')) {
+        return res.status(403).json({
+          success: false,
+          code: 'MASTER_PIN_REQUIRED',
+          message: 'برای حذف کلاس، تایید پین کد امنیتی ۸ رقمی الزامی است.'
+        });
+      }
       await ProgramService.deleteProgram(id, caller);
       return res.status(200).json({ success: true, message: 'برنامه درسی با موفقیت حذف گردید.' });
     } catch (error) {

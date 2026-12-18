@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useMasterPin } from '../context/MasterPinContext';
 import { 
   UserPlus, 
   Plus,
@@ -149,6 +150,7 @@ export interface AutoTeachingHistoryInfo {
 
 export default function TeachersBank() {
   const { currentUser } = useAuth();
+  const { requestMasterPin } = useMasterPin();
   const isAdminMobile = useIsAdminMobile();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const isLevel2User = currentUser?.level === 1 || currentUser?.level === 2;
@@ -880,6 +882,13 @@ export default function TeachersBank() {
       return;
     }
 
+    const pinOk = await requestMasterPin(
+      'export-teachers',
+      'خروجی اکسل مشخصات اساتید',
+      'برای دریافت فایل اکسل مشخصات اساتید، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.'
+    );
+    if (!pinOk) return;
+
     const XLSX = await import('xlsx');
 
     const exportData = filteredTeachers.map((t, idx) => {
@@ -944,6 +953,13 @@ export default function TeachersBank() {
     }
     if (!pdfPrintRef.current) return;
 
+    const pinOk = await requestMasterPin(
+      'export-teachers',
+      'خروجی PDF مشخصات اساتید',
+      'برای دریافت فایل PDF مشخصات اساتید، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.'
+    );
+    if (!pinOk) return;
+
     try {
       setIsExportingPdf(true);
       await exportElementToPdf({
@@ -960,11 +976,18 @@ export default function TeachersBank() {
   };
 
   // Export to JSON
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     if (filteredTeachers.length === 0) {
       alert('هیچ استادی جهت خروجی در فیلتر فعلی وجود ندارد.');
       return;
     }
+
+    const pinOk = await requestMasterPin(
+      'export-teachers',
+      'خروجی JSON مشخصات اساتید',
+      'برای دریافت فایل JSON مشخصات اساتید، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.'
+    );
+    if (!pinOk) return;
 
     const exportData = filteredTeachers.map((t) => {
       const copy = { ...t };

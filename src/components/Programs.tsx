@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useMasterPin } from '../context/MasterPinContext';
 import { 
   Plus, 
   Calendar, 
@@ -573,6 +574,7 @@ export function sortMainPrograms(
 export default function Programs() {
   const { filterStudents, currentMentorId, currentMentor, shahpooriFilter } = useMentor();
   const { currentUser } = useAuth();
+  const { requestMasterPin } = useMasterPin();
   const isAdminMobile = useIsAdminMobile();
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
 
@@ -2075,6 +2077,14 @@ export default function Programs() {
     const title = program.title;
 
     if (deletingProgramIds.has(id)) return;
+
+    const pinOk = await requestMasterPin(
+      'delete-class',
+      'تایید حذف کلاس',
+      `برای حذف کلاس «${title}»، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.`
+    );
+    if (!pinOk) return;
+
     setDeletingProgramIds(prev => new Set(prev).add(id));
 
     const originalPrograms = [...programs];

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useMasterPin } from '../context/MasterPinContext';
 import { 
   GraduationCap, 
   Clock, 
@@ -146,6 +147,7 @@ function matchTeacherWithBank(teacherName: string, bankTeachers: Teacher[]): Tea
 
 export default function TeachersSchedule() {
   const { currentUser, users, addUser } = useAuth();
+  const { requestMasterPin } = useMasterPin();
 
   const [programs, setPrograms] = useState<Program[]>([]);
   const [teachers, setTeachers] = useState<Teacher[]>([]);
@@ -653,6 +655,14 @@ export default function TeachersSchedule() {
   // Delete schedule
   const handleDeleteSchedule = async () => {
     if (!scheduleToDelete) return;
+    if (!scheduleToDelete.isManual) {
+      const pinOk = await requestMasterPin(
+        'delete-class',
+        'تایید حذف کلاس',
+        `برای حذف کلاس «${scheduleToDelete.title || 'مورد نظر'}»، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.`
+      );
+      if (!pinOk) return;
+    }
     try {
       if (scheduleToDelete.isManual) {
         await localDb.deleteDoc('teacher_schedules', scheduleToDelete.id);

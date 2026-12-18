@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuth, DEFAULT_USERS, SESSION_EXPIRED_NOTICE_KEY } from '../../context/AuthContext';
+import { MASTER_PIN_LOCKOUT_NOTICE_KEY } from '../../context/MasterPinContext';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Lock,
@@ -45,6 +46,16 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
       const msg = sessionStorage.getItem(SESSION_EXPIRED_NOTICE_KEY);
       if (msg) {
         sessionStorage.removeItem(SESSION_EXPIRED_NOTICE_KEY);
+        return msg;
+      }
+    } catch {}
+    return null;
+  });
+  const [masterPinLockoutMessage, setMasterPinLockoutMessage] = useState<string | null>(() => {
+    try {
+      const msg = sessionStorage.getItem(MASTER_PIN_LOCKOUT_NOTICE_KEY);
+      if (msg) {
+        sessionStorage.removeItem(MASTER_PIN_LOCKOUT_NOTICE_KEY);
         return msg;
       }
     } catch {}
@@ -455,6 +466,31 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
                 type="button"
                 onClick={() => setSuccessMessage(null)}
                 className="text-white/60 hover:text-white transition-colors p-0.5 rounded"
+              >
+                <X size={14} />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Master Security PIN 3-Strike Lockout Notice */}
+        <AnimatePresence>
+          {masterPinLockoutMessage && (
+            <motion.div
+              initial={{ opacity: 0, y: -10, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.96 }}
+              transition={{ duration: 0.25 }}
+              className="mb-5 p-3.5 rounded-xl bg-rose-600/30 border border-rose-400/60 backdrop-blur-md text-white text-xs sm:text-sm font-bold flex items-start gap-2.5 shadow-lg"
+              role="alert"
+            >
+              <AlertCircle size={18} className="text-rose-200 shrink-0 mt-0.5" />
+              <div className="flex-1 leading-relaxed text-rose-50">{masterPinLockoutMessage}</div>
+              <button
+                type="button"
+                onClick={() => setMasterPinLockoutMessage(null)}
+                className="text-white/70 hover:text-white transition-colors p-0.5 rounded cursor-pointer"
+                title="بستن پیام"
               >
                 <X size={14} />
               </button>

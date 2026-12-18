@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useMasterPin } from '../context/MasterPinContext';
 import { 
   DoorOpen, 
   Search, 
@@ -46,6 +47,7 @@ export { DEFAULT_MADRAS_ROOMS } from './madras/madrasUtils';
 
 export default function MadrasRooms() {
   const { currentUser } = useAuth();
+  const { requestMasterPin } = useMasterPin();
   const { currentMentorId } = useMentor();
   const isAdminMobile = useIsAdminMobile();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -341,6 +343,12 @@ export default function MadrasRooms() {
   // Delete class from Madras timetable modal & propagate immediately to Programs
   const handleDeleteClassFromMadras = async () => {
     if (!editingProgram) return;
+    const pinOk = await requestMasterPin(
+      'delete-class',
+      'تایید حذف کلاس',
+      `برای حذف کلاس «${editingProgram.title}»، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.`
+    );
+    if (!pinOk) return;
     try {
       const deletedId = editingProgram.id;
       setPrograms(prev => prev.filter(p => p.id !== deletedId));
@@ -388,6 +396,12 @@ export default function MadrasRooms() {
 
   // Delete Room
   const handleDeleteRoom = async (roomId: string) => {
+    const pinOk = await requestMasterPin(
+      'delete-class',
+      'تایید حذف مدرس / کلاس',
+      'برای حذف این مدرس/کلاس، وارد کردن پین کد امنیتی ۸ رقمی الزامی است.'
+    );
+    if (!pinOk) return;
     try {
       await localDb.deleteDoc('classrooms', roomId);
       window.dispatchEvent(new CustomEvent('collection_change_classrooms'));

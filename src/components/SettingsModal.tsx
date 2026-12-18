@@ -24,6 +24,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 import { useAuth } from '../context/AuthContext';
 import AccountSecurityPinModal from './auth/AccountSecurityPinModal';
+import MasterPinAdminSettings from './auth/MasterPinAdminSettings';
 
 export interface AppPreferences {
   theme: 'default' | 'emerald' | 'dark' | 'amber' | 'violet';
@@ -60,7 +61,7 @@ interface SettingsModalProps {
 }
 
 export default function SettingsModal({ isOpen, onClose, onPreferencesChange }: SettingsModalProps) {
-  const { currentUser } = useAuth();
+  const { currentUser, isSuperAdmin } = useAuth();
 
   const [prefs, setPrefs] = useState<AppPreferences>(() => {
     try {
@@ -503,6 +504,11 @@ export default function SettingsModal({ isOpen, onClose, onPreferencesChange }: 
                   {currentUser?.securityPinEnabled ? 'ویرایش / خاموش کردن پین' : 'افزایش سطح امنیتی'}
                 </button>
               </div>
+
+              {/* Super Admin 8-Digit Master Security PIN Management */}
+              {(isSuperAdmin || currentUser?.role === 'super_admin' || (currentUser?.username || '').toUpperCase() === 'SADEGH') && (
+                <MasterPinAdminSettings />
+              )}
 
               {/* Manual One-Time Force Reload Section (Super Admin, School Manager, Education Manager) */}
               {canTriggerForceReload && (
