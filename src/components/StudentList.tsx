@@ -41,7 +41,8 @@ import {
   Building,
   UserX,
   Calendar,
-  FileText
+  FileText,
+  X
 } from 'lucide-react';
 import { localDb, isStudentActive, DuplicateGroup, MergeResult } from '../lib/localDb';
 import { Student, Program, Enrollment, StudentDeactivationReason } from '../types';
@@ -84,6 +85,18 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
   const [selectedStudentForCredentials, setSelectedStudentForCredentials] = useState<Student | null>(null);
   const [showPasswordMap, setShowPasswordMap] = useState<Record<string, boolean>>({});
   const [editingCredUser, setEditingCredUser] = useState<AppUser | null>(null);
+  const [zoomedPhoto, setZoomedPhoto] = useState<{ url: string; name: string } | null>(null);
+
+  useEffect(() => {
+    if (!zoomedPhoto) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomedPhoto(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [zoomedPhoto]);
 
   // Form fields inside the credentials popup
   const [credUsername, setCredUsername] = useState('');
@@ -1500,7 +1513,12 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                           <img
                             src={student.photoUrl}
                             alt={student.name}
-                            className="w-11 h-11 rounded-2xl object-cover border border-indigo-100 shrink-0"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setZoomedPhoto({ url: student.photoUrl!, name: getStudentDisplayName(student) });
+                            }}
+                            title="کلیک برای بزرگ‌نمایی عکس"
+                            className="w-11 h-11 rounded-2xl object-cover border border-indigo-100 shrink-0 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 transition-all"
                           />
                         ) : (
                           <div className="w-11 h-11 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 text-indigo-500">
@@ -2138,7 +2156,12 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                           <img 
                             src={student.photoUrl} 
                             alt={student.name} 
-                            className="w-9 h-9 rounded-full object-cover border-2 border-indigo-100 shadow-sm shrink-0" 
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setZoomedPhoto({ url: student.photoUrl!, name: getStudentDisplayName(student) });
+                            }}
+                            title="کلیک برای بزرگ‌نمایی عکس"
+                            className="w-9 h-9 rounded-full object-cover border-2 border-indigo-100 shadow-sm shrink-0 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 hover:scale-110 transition-all" 
                           />
                         ) : (
                           <div className="w-9 h-9 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 text-indigo-400">
@@ -3140,7 +3163,16 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                               >
                                 <div className="flex items-center gap-2">
                                   {st.photoUrl ? (
-                                    <img src={st.photoUrl} alt="" className="w-7 h-7 rounded-full object-cover border border-slate-200" />
+                                    <img
+                                      src={st.photoUrl}
+                                      alt={st.name || ''}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setZoomedPhoto({ url: st.photoUrl!, name: st.name || 'طلبه' });
+                                      }}
+                                      title="کلیک برای بزرگ‌نمایی عکس"
+                                      className="w-7 h-7 rounded-full object-cover border border-slate-200 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 transition-all"
+                                    />
                                   ) : (
                                     <div className="w-7 h-7 rounded-full bg-slate-200 flex items-center justify-center text-slate-500 font-bold text-[10px]">
                                       {st.name?.charAt(0) || 'ط'}
@@ -3237,7 +3269,12 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                       <img 
                         src={viewingStudentSummary.photoUrl} 
                         alt={viewingStudentSummary.name} 
-                        className="w-16 h-16 rounded-2xl object-cover border-2 border-indigo-200 shadow-md shrink-0" 
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setZoomedPhoto({ url: viewingStudentSummary.photoUrl!, name: getStudentDisplayName(viewingStudentSummary) });
+                        }}
+                        title="کلیک برای بزرگ‌نمایی عکس"
+                        className="w-16 h-16 rounded-2xl object-cover border-2 border-indigo-200 shadow-md shrink-0 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 transition-all" 
                       />
                     ) : (
                       <div className="w-16 h-16 rounded-2xl bg-indigo-50 border-2 border-indigo-100 flex items-center justify-center shrink-0 text-indigo-400 shadow-inner">
@@ -3568,6 +3605,52 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
         }}
         onImportCompleted={() => fetchStudents(true)}
       />
+
+      {/* Enlarged Student Photo Lightbox Modal */}
+      <AnimatePresence>
+        {zoomedPhoto && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setZoomedPhoto(null)}
+            className="fixed inset-0 z-[200] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+            dir="rtl"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              transition={{ duration: 0.18 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-w-lg w-full bg-white rounded-3xl p-4 shadow-2xl border border-slate-200 flex flex-col items-center gap-3"
+            >
+              <button
+                type="button"
+                onClick={() => setZoomedPhoto(null)}
+                className="absolute top-3 left-3 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
+                aria-label="بستن تصویر"
+              >
+                <X size={18} />
+              </button>
+
+              <div className="w-full pt-1 text-right pr-1 pl-10">
+                <h4 className="text-sm sm:text-base font-black text-slate-900 truncate">
+                  {zoomedPhoto.name}
+                </h4>
+              </div>
+
+              <div className="w-full flex items-center justify-center bg-slate-50 rounded-2xl border border-slate-200 p-2 overflow-hidden">
+                <img
+                  src={zoomedPhoto.url}
+                  alt={zoomedPhoto.name}
+                  className="max-w-full max-h-[75vh] w-auto h-auto rounded-xl object-contain"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

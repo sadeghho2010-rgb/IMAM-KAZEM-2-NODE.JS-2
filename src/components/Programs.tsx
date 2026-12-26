@@ -38,7 +38,9 @@ import {
   Archive,
   ShieldAlert,
   UserX,
-  MoreVertical
+  MoreVertical,
+  LayoutGrid,
+  Rows3
 } from 'lucide-react';
 import { Program, Student, Enrollment, MadrasRoom, Teacher, DiscussionGroup, CurriculumSubject, CurriculumBook, CurriculumChapter } from '../types';
 import { localDb } from '../lib/localDb';
@@ -543,11 +545,28 @@ export function isSelfReportedProgram(p: Program): boolean {
   );
 }
 
+const normalizePersianSortText = (str?: string): string =>
+  (str || '')
+    .trim()
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/ة/g, 'ه');
+
+export function compareProgramTitlesFa(a: Program, b: Program): number {
+  return normalizePersianSortText(a.title).localeCompare(
+    normalizePersianSortText(b.title),
+    'fa',
+    { sensitivity: 'base', numeric: true }
+  );
+}
+
 export function sortMainPrograms(
   mainProgs: Program[],
   sortMode: 'default' | 'اصول' | 'فقه' | 'فلسفه'
 ): Program[] {
-  if (sortMode === 'default') return mainProgs;
+  if (sortMode === 'default') {
+    return [...mainProgs].sort(compareProgramTitlesFa);
+  }
 
   return [...mainProgs].sort((a, b) => {
     const catA = getCourseSubjectCategory(a);
@@ -568,7 +587,7 @@ export function sortMainPrograms(
     if (rankA !== rankB) {
       return rankA - rankB;
     }
-    return 0;
+    return compareProgramTitlesFa(a, b);
   });
 }
 
@@ -738,6 +757,8 @@ export default function Programs() {
   const [mainCourseSubjectSort, setMainCourseSubjectSort] = useState<'default' | 'اصول' | 'فقه' | 'فلسفه'>('default');
   const [enableCounselingSpacing, setEnableCounselingSpacing] = useState<boolean>(false);
   const [pushSelfReportedToBottom, setPushSelfReportedToBottom] = useState<boolean>(true);
+  const [programViewMode, setProgramViewMode] = useState<'compact' | 'detailed'>('compact');
+  const [expandedCompactProgramId, setExpandedCompactProgramId] = useState<string | null>(null);
   const [openMenuCardId, setOpenMenuCardId] = useState<string | null>(null);
   const [hoveredDaysCardId, setHoveredDaysCardId] = useState<string | null>(null);
   const [expandedDaysCardId, setExpandedDaysCardId] = useState<string | null>(null);
@@ -2262,37 +2283,15 @@ export default function Programs() {
     return sortWithSelfReported(sortedBySubject);
   }, [mainPrograms, selectedGradeFilter, programSearchTerm, mainCourseSubjectSort, pushSelfReportedToBottom]);
 
-  // Active Counseling Programs ordered by active Main Programs
+  // Active Counseling Programs ordered alphabetically (self-reported optionally at bottom)
   const activeCounselingPrograms = useMemo(() => {
     const rawCounselings = counselingPrograms
       .filter(p => isProgramMatchingGradeFilter(p, selectedGradeFilter))
-      .filter(p => isProgramMatchingSearch(p, programSearchTerm));
+      .filter(p => isProgramMatchingSearch(p, programSearchTerm))
+      .sort(compareProgramTitlesFa);
 
-    const ordered: Program[] = [];
-    const usedIds = new Set<string>();
-
-    activeMainPrograms.forEach(mainProg => {
-      const matched = rawCounselings.filter(c => 
-        (c.parentProgramId && c.parentProgramId === mainProg.id) ||
-        (c.title && mainProg.title && (c.title.includes(mainProg.title) || mainProg.title.includes(c.title)))
-      );
-      matched.forEach(c => {
-        if (!usedIds.has(c.id)) {
-          ordered.push(c);
-          usedIds.add(c.id);
-        }
-      });
-    });
-
-    rawCounselings.forEach(c => {
-      if (!usedIds.has(c.id)) {
-        ordered.push(c);
-        usedIds.add(c.id);
-      }
-    });
-
-    return sortWithSelfReported(ordered);
-  }, [counselingPrograms, selectedGradeFilter, programSearchTerm, activeMainPrograms, pushSelfReportedToBottom]);
+    return sortWithSelfReported(rawCounselings);
+  }, [counselingPrograms, selectedGradeFilter, programSearchTerm, pushSelfReportedToBottom]);
 
   const hierarchyMainPrograms = useMemo(() => {
     return activeMainPrograms;
@@ -3005,6 +3004,38 @@ export default function Programs() {
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-black text-slate-600 block">حالت نمایش کلاس‌ها:</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setProgramViewMode('compact')}
+                    className={cn(
+                      'min-h-[38px] px-2.5 rounded-xl text-xs font-black border flex items-center justify-center gap-1.5 transition-all cursor-pointer',
+                      programViewMode === 'compact'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    )}
+                  >
+                    <LayoutGrid size={14} />
+                    <span>جمع‌وجور</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProgramViewMode('detailed')}
+                    className={cn(
+                      'min-h-[38px] px-2.5 rounded-xl text-xs font-black border flex items-center justify-center gap-1.5 transition-all cursor-pointer',
+                      programViewMode === 'detailed'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    )}
+                  >
+                    <Rows3 size={14} />
+                    <span>کارت کامل</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-2">
                 <button
                   type="button"
@@ -3229,6 +3260,38 @@ export default function Programs() {
                   ))}
                 </div>
 
+                {/* Compact vs Detailed View Mode Switcher */}
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setProgramViewMode('compact')}
+                    className={cn(
+                      "flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all cursor-pointer",
+                      programViewMode === 'compact'
+                        ? "bg-indigo-600 text-white font-black shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                    title="نمایش جمع‌وجور اسامی کلاس‌ها کنار هم"
+                  >
+                    <LayoutGrid size={13} />
+                    <span>جمع‌وجور</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProgramViewMode('detailed')}
+                    className={cn(
+                      "flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all cursor-pointer",
+                      programViewMode === 'detailed'
+                        ? "bg-indigo-600 text-white font-black shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                    title="نمایش کامل کارت کلاس‌ها"
+                  >
+                    <Rows3 size={13} />
+                    <span>کارت کامل</span>
+                  </button>
+                </div>
+
                 {/* Visual Alignment / Spacing Toggle */}
                 <button
                   type="button"
@@ -3252,242 +3315,424 @@ export default function Programs() {
       )}
 
       {/* Main & Counseling Grid */}
-      {!enableCounselingSpacing ? (
-        /* OFF MODE: MAIN CLASSES FIRST, COUNSELING CLASSES BELOW IN A SEPARATE SECTION */
-        <div className="space-y-8">
-          {/* 1. Main Classes Section */}
-          <div className="space-y-4">
-            <div className="bg-indigo-900 text-white px-5 py-3.5 rounded-2xl border border-indigo-700 flex items-center justify-between shadow-xs">
-              <h3 className="text-sm font-black flex items-center gap-2">
-                <BookOpen size={18} className="text-indigo-300" />
-                <span>کلاس‌های اصلی</span>
-              </h3>
-              <div className="flex items-center gap-2">
-                {isLevel2User && activeMainPrograms.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => copyGroupTeacherPhones(activeMainPrograms)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border border-amber-400/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
-                    title="کپی شماره تلفن تمام اساتید این بخش"
-                  >
-                    <Copy size={13} className="text-amber-300" />
-                    <span>کپی تلفن اساتید</span>
-                  </button>
-                )}
-                <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
-                  {activeMainPrograms.length} کلاس
-                </span>
-              </div>
-            </div>
+      {(() => {
+        const renderCompactProgramTile = (program: Program, cardType: string) => {
+          const isExpanded = expandedCompactProgramId === program.id;
+          const studentCount = getProgramStudents(program.id).length;
+          const isSelfReport = isSelfReportedProgram(program);
+          const rawCat = (program.subjectCategory || getCourseSubjectCategory(program) || '').trim();
+          const cat = rawCat === 'اصول فقه' ? 'اصول' : rawCat;
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {activeMainPrograms.map(p => renderProgramCard(p, 'اصلی'))}
-              {activeMainPrograms.length === 0 && (
-                <div className="p-10 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200 md:col-span-2">
-                  {programSearchTerm ? `کلاس اصلی منطبق با عبارت «${programSearchTerm}» یافت نشد.` : 'کلاس اصلی در این بخش ثبت نشده است.'}
-                </div>
+          const dotColorClass =
+            cardType === 'مشاوره' ? 'bg-amber-500' :
+            cardType === 'دروس 5 شنبه' ? 'bg-purple-500' :
+            cat === 'اصول' ? 'bg-blue-500' :
+            cat === 'فقه' ? 'bg-emerald-500' :
+            cat === 'فلسفه' ? 'bg-amber-500' :
+            'bg-slate-400';
+
+          const activeTileClass =
+            cardType === 'مشاوره'
+              ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-200 shadow-sm'
+              : cardType === 'دروس 5 شنبه'
+              ? 'bg-purple-50 border-purple-500 ring-2 ring-purple-200 shadow-sm'
+              : 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-200 shadow-sm';
+
+          return (
+            <button
+              key={program.id}
+              type="button"
+              onClick={() => setExpandedCompactProgramId(isExpanded ? null : program.id)}
+              className={cn(
+                "text-right px-3 py-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 w-full min-w-0",
+                isExpanded
+                  ? activeTileClass
+                  : "bg-white border-slate-200 hover:border-indigo-300 hover:bg-slate-50 shadow-2xs"
               )}
-            </div>
-          </div>
-
-          {/* 2. Counseling Classes Section Below Main Classes */}
-          <div className="space-y-4">
-            <div className="bg-amber-900 text-white px-5 py-3.5 rounded-2xl border border-amber-700 flex items-center justify-between shadow-xs">
-              <h3 className="text-sm font-black flex items-center gap-2">
-                <MessageSquare size={18} className="text-amber-300" />
-                <span>کلاس‌های مشاوره درسی</span>
-              </h3>
-              <div className="flex items-center gap-2">
-                {isLevel2User && activeCounselingPrograms.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => copyGroupTeacherPhones(activeCounselingPrograms)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border border-amber-400/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
-                    title="کپی شماره تلفن تمام اساتید این بخش"
-                  >
-                    <Copy size={13} className="text-amber-300" />
-                    <span>کپی تلفن اساتید</span>
-                  </button>
-                )}
-                <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
-                  {activeCounselingPrograms.length} کلاس
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {activeCounselingPrograms.map(p => renderProgramCard(p, 'مشاوره'))}
-              {activeCounselingPrograms.length === 0 && (
-                <div className="p-10 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200 md:col-span-2">
-                  {programSearchTerm ? `کلاس مشاوره‌ای منطبق با عبارت «${programSearchTerm}» یافت نشد.` : 'کلاس مشاوره‌ای ثبت نشده است.'}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : (
-        /* SPACED & ALIGNED SYNCHRONIZED LAYOUT PER MAIN CLASS */
-        <div className="space-y-6">
-          {/* Header Row */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
-            <div className="bg-indigo-900 text-white px-5 py-3.5 rounded-2xl border border-indigo-700 flex items-center justify-between shadow-xs">
-              <h3 className="text-sm font-black flex items-center gap-2">
-                <BookOpen size={18} className="text-indigo-300" />
-                <span>کلاس‌های اصلی</span>
-              </h3>
-              <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
-                {activeMainPrograms.length} کلاس
-              </span>
-            </div>
-
-            <div className="bg-amber-900 text-white px-5 py-3.5 rounded-2xl border border-amber-700 flex items-center justify-between shadow-xs">
-              <h3 className="text-sm font-black flex items-center gap-2">
-                <MessageSquare size={18} className="text-amber-300" />
-                <span>کلاس‌های مشاوره درسی</span>
-              </h3>
-              <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
-                {activeCounselingPrograms.length} کلاس
-              </span>
-            </div>
-          </div>
-
-          {/* Synchronized Block-by-Block List */}
-          <div className="space-y-4">
-            {activeMainPrograms.map(mainProg => {
-              const linked = activeCounselingPrograms.filter(c => 
-                (c.parentProgramId && c.parentProgramId === mainProg.id) ||
-                (c.title && mainProg.title && (c.title.includes(mainProg.title) || mainProg.title.includes(c.title)))
-              );
-
-              return (
-                <div key={mainProg.id} className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch bg-white p-4 rounded-3xl border border-slate-200/90 shadow-2xs">
-                  {/* Main Program Block */}
-                  <div className="flex flex-col justify-start">
-                    <div className="text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-xl mb-2 inline-flex items-center gap-1.5 self-start">
-                      <BookOpen size={13} />
-                      <span>درس اصلی: {mainProg.title}</span>
-                    </div>
-                    <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 overflow-hidden h-full flex flex-col justify-between p-1">
-                      {renderProgramCard(mainProg, 'اصلی')}
-                    </div>
-                  </div>
-
-                  {/* Linked Counseling Block */}
-                  <div className="flex flex-col justify-start bg-amber-50/30 p-3 rounded-2xl border border-amber-200/60">
-                    <div className="flex items-center justify-between px-2.5 py-1.5 bg-amber-100/80 rounded-xl text-[11px] font-bold text-amber-950 border border-amber-200 mb-2">
-                      <span className="flex items-center gap-1">
-                        <GitFork size={12} className="text-amber-700" />
-                        <span>
-                          مشاوره‌های مرتبط با: <b>{mainProg.title}</b> (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-violet-100 text-violet-950 font-black rounded-lg border border-violet-200 text-xs">
-                            <User size={12} className="text-violet-700" />
-                            استاد: {mainProg.teacher || 'بدون استاد'}
-                          </span>
-                          )
-                        </span>
-                      </span>
-                      <span className="text-[10px] bg-white px-2 py-0.5 rounded-md text-amber-800 border border-amber-200 font-extrabold">
-                        {linked.length} کلاس
-                      </span>
-                    </div>
-
-                    {linked.length > 0 ? (
-                      <div className="space-y-3">
-                        {linked.map(c => renderProgramCard(c, 'مشاوره'))}
-                      </div>
-                    ) : (
-                      <div className="p-4 rounded-xl border border-dashed border-amber-200/90 bg-white/60 text-center text-slate-400 text-xs italic font-medium flex items-center justify-center min-h-[90px] h-full">
-                        بدون کلاس مشاوره برای این درس اصلی
-                      </div>
+              title="کلیک برای مشاهده یا بستن مشخصات کلاس"
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", dotColorClass)} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={cn("text-xs font-black truncate", isExpanded ? "text-slate-950" : "text-slate-800")}>
+                      {program.title}
+                    </span>
+                    {isSelfReport && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" title="خوداظهاری" />
                     )}
                   </div>
-                </div>
-              );
-            })}
-
-            {/* Unlinked counseling classes */}
-            {(() => {
-              const linkedIds = new Set(
-                activeMainPrograms.flatMap(m => 
-                  activeCounselingPrograms.filter(c => 
-                    (c.parentProgramId && c.parentProgramId === m.id) ||
-                    (c.title && m.title && (c.title.includes(m.title) || m.title.includes(c.title)))
-                  ).map(c => c.id)
-                )
-              );
-              const unlinked = activeCounselingPrograms.filter(c => !linkedIds.has(c.id));
-              if (unlinked.length === 0) return null;
-
-              return (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch bg-slate-50 p-4 rounded-3xl border border-slate-200">
-                  <div className="flex items-center justify-center text-slate-400 text-xs italic bg-white/50 rounded-2xl border border-dashed border-slate-200 p-4">
-                    کلاس‌های مشاوره بدون درس اصلی مستقیم
+                  <div className="text-[10px] text-slate-500 font-medium truncate mt-0.5">
+                    {[program.grade, program.teacher].filter(Boolean).join(' • ') || 'بدون مشخصات'}
                   </div>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between px-2.5 py-1.5 bg-slate-200/80 rounded-xl text-[11px] font-bold text-slate-800 border border-slate-300">
-                      <span>سایر کلاس‌های مشاوره</span>
-                      <span className="text-[10px] bg-white px-2 py-0.5 rounded-md text-slate-700 border border-slate-300 font-extrabold">
-                        {unlinked.length} کلاس
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                  {studentCount}
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={cn(
+                    "text-slate-400 transition-transform duration-200",
+                    isExpanded && "rotate-180 text-indigo-600"
+                  )}
+                />
+              </div>
+            </button>
+          );
+        };
+
+        const renderCompactSection = (
+          list: Program[],
+          cardType: string,
+          gridClassName: string,
+          emptyText: string
+        ) => {
+          if (list.length === 0) {
+            return (
+              <div className="p-8 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200">
+                {emptyText}
+              </div>
+            );
+          }
+
+          const expandedProg = list.find(p => p.id === expandedCompactProgramId) || null;
+
+          return (
+            <div className="space-y-3">
+              <div className={gridClassName}>
+                {list.map(p => renderCompactProgramTile(p, cardType))}
+              </div>
+              <AnimatePresence mode="wait">
+                {expandedProg && (
+                  <motion.div
+                    key={expandedProg.id}
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.16 }}
+                    className="space-y-2"
+                  >
+                    <div className="flex items-center justify-between px-3 py-1.5 bg-slate-100 border border-slate-200 rounded-xl text-[11px] font-bold text-slate-700">
+                      <span className="truncate">
+                        مشخصات کلاس انتخاب‌شده: <b className="text-slate-950">{expandedProg.title}</b>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCompactProgramId(null)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white hover:bg-slate-200 text-slate-700 border border-slate-300 text-[10px] font-black transition-colors cursor-pointer shrink-0"
+                      >
+                        <X size={12} />
+                        <span>بستن</span>
+                      </button>
+                    </div>
+                    {renderProgramCard(expandedProg, cardType)}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          );
+        };
+
+        return (
+          <>
+            {!enableCounselingSpacing ? (
+              /* OFF MODE: MAIN CLASSES FIRST, COUNSELING CLASSES BELOW IN A SEPARATE SECTION */
+              <div className="space-y-8">
+                {/* 1. Main Classes Section */}
+                <div className="space-y-4">
+                  <div className="bg-indigo-900 text-white px-5 py-3.5 rounded-2xl border border-indigo-700 flex items-center justify-between shadow-xs">
+                    <h3 className="text-sm font-black flex items-center gap-2">
+                      <BookOpen size={18} className="text-indigo-300" />
+                      <span>کلاس‌های اصلی</span>
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      {isLevel2User && activeMainPrograms.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => copyGroupTeacherPhones(activeMainPrograms)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border border-amber-400/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                          title="کپی شماره تلفن تمام اساتید این بخش"
+                        >
+                          <Copy size={13} className="text-amber-300" />
+                          <span>کپی تلفن اساتید</span>
+                        </button>
+                      )}
+                      <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
+                        {activeMainPrograms.length} کلاس
                       </span>
                     </div>
-                    <div className="space-y-3">
-                      {unlinked.map(c => renderProgramCard(c, 'مشاوره'))}
+                  </div>
+
+                  {programViewMode === 'compact' ? (
+                    renderCompactSection(
+                      activeMainPrograms,
+                      'اصلی',
+                      'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5',
+                      programSearchTerm ? `کلاس اصلی منطبق با عبارت «${programSearchTerm}» یافت نشد.` : 'کلاس اصلی در این بخش ثبت نشده است.'
+                    )
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {activeMainPrograms.map(p => renderProgramCard(p, 'اصلی'))}
+                      {activeMainPrograms.length === 0 && (
+                        <div className="p-10 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200 md:col-span-2">
+                          {programSearchTerm ? `کلاس اصلی منطبق با عبارت «${programSearchTerm}» یافت نشد.` : 'کلاس اصلی در این بخش ثبت نشده است.'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Counseling Classes Section Below Main Classes */}
+                <div className="space-y-4">
+                  <div className="bg-amber-900 text-white px-5 py-3.5 rounded-2xl border border-amber-700 flex items-center justify-between shadow-xs">
+                    <h3 className="text-sm font-black flex items-center gap-2">
+                      <MessageSquare size={18} className="text-amber-300" />
+                      <span>کلاس‌های مشاوره درسی</span>
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      {isLevel2User && activeCounselingPrograms.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => copyGroupTeacherPhones(activeCounselingPrograms)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border border-amber-400/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                          title="کپی شماره تلفن تمام اساتید این بخش"
+                        >
+                          <Copy size={13} className="text-amber-300" />
+                          <span>کپی تلفن اساتید</span>
+                        </button>
+                      )}
+                      <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
+                        {activeCounselingPrograms.length} کلاس
+                      </span>
                     </div>
                   </div>
+
+                  {programViewMode === 'compact' ? (
+                    renderCompactSection(
+                      activeCounselingPrograms,
+                      'مشاوره',
+                      'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5',
+                      programSearchTerm ? `کلاس مشاوره‌ای منطبق با عبارت «${programSearchTerm}» یافت نشد.` : 'کلاس مشاوره‌ای ثبت نشده است.'
+                    )
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {activeCounselingPrograms.map(p => renderProgramCard(p, 'مشاوره'))}
+                      {activeCounselingPrograms.length === 0 && (
+                        <div className="p-10 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200 md:col-span-2">
+                          {programSearchTerm ? `کلاس مشاوره‌ای منطبق با عبارت «${programSearchTerm}» یافت نشد.` : 'کلاس مشاوره‌ای ثبت نشده است.'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* SPACED & ALIGNED SYNCHRONIZED LAYOUT PER MAIN CLASS */
+              <div className="space-y-6">
+                {/* Header Row */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
+                  <div className="bg-indigo-900 text-white px-5 py-3.5 rounded-2xl border border-indigo-700 flex items-center justify-between shadow-xs">
+                    <h3 className="text-sm font-black flex items-center gap-2">
+                      <BookOpen size={18} className="text-indigo-300" />
+                      <span>کلاس‌های اصلی</span>
+                    </h3>
+                    <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
+                      {activeMainPrograms.length} کلاس
+                    </span>
+                  </div>
+
+                  <div className="bg-amber-900 text-white px-5 py-3.5 rounded-2xl border border-amber-700 flex items-center justify-between shadow-xs">
+                    <h3 className="text-sm font-black flex items-center gap-2">
+                      <MessageSquare size={18} className="text-amber-300" />
+                      <span>کلاس‌های مشاوره درسی</span>
+                    </h3>
+                    <span className="text-xs font-black bg-white/20 border border-white/30 text-white px-3 py-0.5 rounded-xl">
+                      {activeCounselingPrograms.length} کلاس
+                    </span>
+                  </div>
+                </div>
+
+                {/* Synchronized Block-by-Block List */}
+                <div className="space-y-4">
+                  {activeMainPrograms.map(mainProg => {
+                    const linked = activeCounselingPrograms.filter(c => 
+                      (c.parentProgramId && c.parentProgramId === mainProg.id) ||
+                      (c.title && mainProg.title && (c.title.includes(mainProg.title) || mainProg.title.includes(c.title)))
+                    );
+
+                    return (
+                      <div key={mainProg.id} className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch bg-white p-4 rounded-3xl border border-slate-200/90 shadow-2xs">
+                        {/* Main Program Block */}
+                        <div className="flex flex-col justify-start">
+                          <div className="text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-xl mb-2 inline-flex items-center gap-1.5 self-start">
+                            <BookOpen size={13} />
+                            <span>درس اصلی: {mainProg.title}</span>
+                          </div>
+                          {programViewMode === 'compact' ? (
+                            <div className="space-y-2.5">
+                              {renderCompactProgramTile(mainProg, 'اصلی')}
+                              {expandedCompactProgramId === mainProg.id && (
+                                <div className="space-y-1.5">
+                                  {renderProgramCard(mainProg, 'اصلی')}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 overflow-hidden h-full flex flex-col justify-between p-1">
+                              {renderProgramCard(mainProg, 'اصلی')}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Linked Counseling Block */}
+                        <div className="flex flex-col justify-start bg-amber-50/30 p-3 rounded-2xl border border-amber-200/60">
+                          <div className="flex items-center justify-between px-2.5 py-1.5 bg-amber-100/80 rounded-xl text-[11px] font-bold text-amber-950 border border-amber-200 mb-2">
+                            <span className="flex items-center gap-1">
+                              <GitFork size={12} className="text-amber-700" />
+                              <span>
+                                مشاوره‌های مرتبط با: <b>{mainProg.title}</b> (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-violet-100 text-violet-950 font-black rounded-lg border border-violet-200 text-xs">
+                                  <User size={12} className="text-violet-700" />
+                                  استاد: {mainProg.teacher || 'بدون استاد'}
+                                </span>
+                                )
+                              </span>
+                            </span>
+                            <span className="text-[10px] bg-white px-2 py-0.5 rounded-md text-amber-800 border border-amber-200 font-extrabold">
+                              {linked.length} کلاس
+                            </span>
+                          </div>
+
+                          {linked.length > 0 ? (
+                            programViewMode === 'compact' ? (
+                              renderCompactSection(
+                                linked,
+                                'مشاوره',
+                                'grid grid-cols-1 sm:grid-cols-2 gap-2',
+                                'بدون کلاس مشاوره برای این درس اصلی'
+                              )
+                            ) : (
+                              <div className="space-y-3">
+                                {linked.map(c => renderProgramCard(c, 'مشاوره'))}
+                              </div>
+                            )
+                          ) : (
+                            <div className="p-4 rounded-xl border border-dashed border-amber-200/90 bg-white/60 text-center text-slate-400 text-xs italic font-medium flex items-center justify-center min-h-[70px] h-full">
+                              بدون کلاس مشاوره برای این درس اصلی
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Unlinked counseling classes */}
+                  {(() => {
+                    const linkedIds = new Set(
+                      activeMainPrograms.flatMap(m => 
+                        activeCounselingPrograms.filter(c => 
+                          (c.parentProgramId && c.parentProgramId === m.id) ||
+                          (c.title && m.title && (c.title.includes(m.title) || m.title.includes(c.title)))
+                        ).map(c => c.id)
+                      )
+                    );
+                    const unlinked = activeCounselingPrograms.filter(c => !linkedIds.has(c.id));
+                    if (unlinked.length === 0) return null;
+
+                    return (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch bg-slate-50 p-4 rounded-3xl border border-slate-200">
+                        <div className="flex items-center justify-center text-slate-400 text-xs italic bg-white/50 rounded-2xl border border-dashed border-slate-200 p-4">
+                          کلاس‌های مشاوره بدون درس اصلی مستقیم
+                        </div>
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between px-2.5 py-1.5 bg-slate-200/80 rounded-xl text-[11px] font-bold text-slate-800 border border-slate-300">
+                            <span>سایر کلاس‌های مشاوره</span>
+                            <span className="text-[10px] bg-white px-2 py-0.5 rounded-md text-slate-700 border border-slate-300 font-extrabold">
+                              {unlinked.length} کلاس
+                            </span>
+                          </div>
+                          {programViewMode === 'compact' ? (
+                            renderCompactSection(
+                              unlinked,
+                              'مشاوره',
+                              'grid grid-cols-1 sm:grid-cols-2 gap-2',
+                              'کلاس مشاوره‌ای یافت نشد.'
+                            )
+                          ) : (
+                            <div className="space-y-3">
+                              {unlinked.map(c => renderProgramCard(c, 'مشاوره'))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {activeMainPrograms.length === 0 && activeCounselingPrograms.length === 0 && (
+                    <div className="p-10 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200">
+                      هیچ برنامه‌ای یافت نشد.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Grid for Other Program Categories ("پژوهش", "دروس 5 شنبه", "سایر") */}
+            {(() => {
+              const otherTypes = ['پژوهش', 'دروس 5 شنبه', 'سایر'];
+              return (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {otherTypes.map(typeKey => {
+                    const otherProgs = activePrograms
+                      .filter(p => p.type === typeKey)
+                      .filter(p => isProgramMatchingGradeFilter(p, selectedGradeFilter))
+                      .filter(p => isProgramMatchingSearch(p, programSearchTerm))
+                      .sort(compareProgramTitlesFa);
+
+                    return (
+                      <div key={typeKey} className="space-y-3.5">
+                        {/* Hero Header for Thursday & Special Programs */}
+                        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-purple-900 via-fuchsia-900 to-slate-900 text-white p-4 border border-purple-700/60 shadow-md">
+                          <div className="absolute top-0 right-0 w-32 h-32 bg-fuchsia-500/20 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none" />
+                          <div className="relative z-10 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Sparkles size={20} className="text-fuchsia-300 shrink-0" />
+                              <h3 className="text-sm font-black text-white">
+                                {typesMap[typeKey] || typeKey}
+                              </h3>
+                            </div>
+                            <span className="text-[11px] font-black bg-white/15 border border-white/20 text-white px-2.5 py-0.5 rounded-xl">
+                              {otherProgs.length} کلاس
+                            </span>
+                          </div>
+                        </div>
+
+                        {programViewMode === 'compact' ? (
+                          renderCompactSection(
+                            otherProgs,
+                            typeKey,
+                            'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2',
+                            'برنامه‌ای در این بخش ثبت نشده است.'
+                          )
+                        ) : (
+                          <div className="space-y-3">
+                            {otherProgs.map(p => renderProgramCard(p, typeKey))}
+                            {otherProgs.length === 0 && (
+                              <div className="p-8 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200">
+                                برنامه‌ای در این بخش ثبت نشده است.
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })()}
-
-            {activeMainPrograms.length === 0 && activeCounselingPrograms.length === 0 && (
-              <div className="p-10 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200">
-                هیچ برنامه‌ای یافت نشد.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Grid for Other Program Categories ("پژوهش", "دروس 5 شنبه", "سایر") */}
-      {(() => {
-        const otherTypes = ['پژوهش', 'دروس 5 شنبه', 'سایر'];
-        return (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {otherTypes.map(typeKey => {
-              const otherProgs = activePrograms
-                .filter(p => p.type === typeKey)
-                .filter(p => isProgramMatchingGradeFilter(p, selectedGradeFilter))
-                .filter(p => isProgramMatchingSearch(p, programSearchTerm));
-
-              return (
-                <div key={typeKey} className="space-y-3.5">
-                  {/* Hero Header for Thursday & Special Programs */}
-                  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-purple-900 via-fuchsia-900 to-slate-900 text-white p-4 border border-purple-700/60 shadow-md">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-fuchsia-500/20 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none" />
-                    <div className="relative z-10 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Sparkles size={20} className="text-fuchsia-300 shrink-0" />
-                        <h3 className="text-sm font-black text-white">
-                          {typesMap[typeKey] || typeKey}
-                        </h3>
-                      </div>
-                      <span className="text-[11px] font-black bg-white/15 border border-white/20 text-white px-2.5 py-0.5 rounded-xl">
-                        {otherProgs.length} کلاس
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    {otherProgs.map(p => renderProgramCard(p, typeKey))}
-                    {otherProgs.length === 0 && (
-                      <div className="p-8 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200">
-                        برنامه‌ای در این بخش ثبت نشده است.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          </>
         );
       })()}
 
