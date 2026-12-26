@@ -1042,6 +1042,8 @@ export interface DiscussionGroup {
   externalMembers?: string[]; // External discussion partners ("سایر" / custom names)
   room?: string; // محل مباحثه (مدرسه، حجره یا کلاس)
   description?: string;
+  ownerStudentId?: string; // شناسه طلبه ثبت‌کننده برای انتخاب شخصی در پنل طلاب
+  discussionStatus?: 'partners' | 'not_discussing'; // وضعیت مباحثه برای کلاس اصلی
   createdAt: string;
   updatedAt?: string;
 }

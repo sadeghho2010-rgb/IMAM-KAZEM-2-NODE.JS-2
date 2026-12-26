@@ -250,7 +250,7 @@ const SHARED_METADATA_READ_COLLECTIONS = new Set([
   'finance_meal_periods', 'finance_meal_holidays', 'finance_meal_person_categories',
   'meal_cancelled_days',
   'oral_exam_periods', 'oral_exam_scope_books',
-  'research_skills_def', 'article_evaluations', 'discussion_groups',
+  'research_skills_def', 'article_evaluations',
   'announcements', 'system_section_permissions', 'representative_notes',
   'fund_donation_configs', 'system_health_config'
 ]);
@@ -1480,7 +1480,7 @@ export async function serverDeleteDoc(collection: string, id: string, callerUser
 }
 
 // Internal helper to retrieve raw collection data without filtering (with in-flight query coalescing)
-async function fetchRawCollectionData(collection: string): Promise<any[]> {
+export async function fetchRawCollectionData(collection: string): Promise<any[]> {
   const now = Date.now();
   const cached = rawCollectionCache.get(collection);
   if (cached && (now - cached.timestamp < RAW_CACHE_TTL_MS)) {
@@ -2129,6 +2129,26 @@ export function canUserReadDoc(user: any, collection: string, doc: any, context?
         .filter(Boolean)
         .map((x: any) => String(x).trim().toLowerCase());
       return wfIds.some(id => candidates.includes(id));
+    }
+    return false;
+  }
+
+  // 12b. Discussion Groups: staff & teachers see all; students ONLY see groups they own or belong to
+  if (collection === 'discussion_groups') {
+    if (Number(user.level) <= 2 || user.role === 'teacher') {
+      return true;
+    }
+    if (isStudentLevelUser(user)) {
+      const candidates = context?.studentCandidates || getUserIdentityCandidates(user);
+      if (candidates.length === 0) return false;
+      const ownerId = String(doc.ownerStudentId || doc.studentId || '').trim().toLowerCase();
+      if (ownerId) {
+        return candidates.includes(ownerId);
+      }
+      const memberIds = Array.isArray(doc.memberStudentIds)
+        ? doc.memberStudentIds.filter(Boolean).map((x: any) => String(x).trim().toLowerCase())
+        : [];
+      return memberIds.some((mid: string) => candidates.includes(mid));
     }
     return false;
   }

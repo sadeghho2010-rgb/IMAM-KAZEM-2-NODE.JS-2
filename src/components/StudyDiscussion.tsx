@@ -50,6 +50,7 @@ import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader } from './admin/mobile/MobileModulePrimitives';
+import { StudentDiscussionPanel } from './student/StudentDiscussionPanel';
 interface StudyDiscussionProps {
   initialStudentId?: string;
 }
@@ -223,12 +224,13 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
   };
 
   useEffect(() => {
+    if (isStudentUser) return;
     loadData();
     const unsubscribe = localDb.subscribe(() => {
       loadData();
     });
     return () => unsubscribe();
-  }, [currentMentorId]);
+  }, [currentMentorId, isStudentUser]);
 
   // Open Create Modal
   const handleOpenCreateModal = (prefillStudentId?: string, prefillSubject?: string, prefillProgramId?: string) => {
@@ -615,92 +617,6 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
     const activeMembers = allStudentsList.filter(s => group.memberStudentIds.includes(s.id) && isStudentActive(s));
     const memberCount = activeMembers.length;
 
-  // Memo: Candidate students for selection in discussion group modal
-  const candidateStudentsForModal = useMemo(() => {
-    const q = modalSearchQuery.trim().toLowerCase();
-    const targetGrade = formGrade || loggedStudent?.grade || 'پایه ۷';
-
-    return allStudentsList.filter(s => {
-      if (!isStudentActive(s)) return false;
-
-      if (modalMemberFilterTab === 'same_grade') {
-        const sGrade = s.grade || 'پایه ۷';
-        const normTarget = targetGrade.replace(/[0-9]/g, d => String.fromCharCode(d.charCodeAt(0) + 1728)).trim();
-        const normS = sGrade.replace(/[0-9]/g, d => String.fromCharCode(d.charCodeAt(0) + 1728)).trim();
-        if (normTarget !== normS) return false;
-      }
-
-      if (q) {
-        const mName = s.name?.toLowerCase().includes(q);
-        const mCode = s.studentCode?.toLowerCase().includes(q) || s.nationalId?.toLowerCase().includes(q);
-        if (!mName && !mCode) return false;
-      }
-
-      return true;
-    }).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
-  }, [allStudentsList, modalMemberFilterTab, formGrade, loggedStudent, modalSearchQuery]);
-
-  // Memo: Report of students missing a discussion group for their enrolled main courses (Requirement 6)
-  const studentsMissingDiscussionGroups = useMemo(() => {
-    const mainPrograms = programs.filter(p => p.type !== 'مشاوره' && (p as any).status !== 'deleted');
-    const activeStus = students.filter(s => isStudentActive(s));
-
-    const result: Array<{
-      student: Student;
-      missingPrograms: Program[];
-      enrolledPrograms: Program[];
-      hasAnyGroup: boolean;
-      existingGroups: DiscussionGroup[];
-    }> = [];
-
-    activeStus.forEach(student => {
-      if (selectedGradeFilter !== 'all' && student.grade && student.grade !== selectedGradeFilter) return;
-
-      const studentGrade = student.grade || 'پایه ۷';
-      const enrolledMainProgs = mainPrograms.filter(p => {
-        const inEnroll = enrollments.some(e => e.programId === p.id && String(e.studentId) === String(student.id));
-        if (inEnroll) return true;
-
-        const inStudentIds = Array.isArray((p as any).studentIds) && (p as any).studentIds.includes(student.id);
-        if (inStudentIds) return true;
-
-        const hasExplicitList = Boolean((p as any).hasExplicitEnrollment) || (Array.isArray((p as any).studentIds) && (p as any).studentIds.length > 0);
-        if (!hasExplicitList) {
-          return !p.grade || p.grade === 'همه پایه‌ها' || p.grade === studentGrade;
-        }
-
-        return false;
-      });
-
-      if (enrolledMainProgs.length === 0) return;
-
-      const studentGroups = groups.filter(g => g.memberStudentIds?.includes(student.id));
-
-      const missing = enrolledMainProgs.filter(prog => {
-        const hasGroupForProg = studentGroups.some(g => {
-          const gPids = g.programIds || (g.programId ? [g.programId] : []);
-          if (gPids.includes(prog.id)) return true;
-          if (g.programTitle && g.programTitle.includes(prog.title)) return true;
-          if (g.subject && (prog.title.includes(g.subject) || g.subject.includes(prog.title))) return true;
-          return false;
-        });
-        return !hasGroupForProg;
-      });
-
-      if (missing.length > 0) {
-        result.push({
-          student,
-          missingPrograms: missing,
-          enrolledPrograms: enrolledMainProgs,
-          hasAnyGroup: studentGroups.length > 0,
-          existingGroups: studentGroups
-        });
-      }
-    });
-
-    return result.sort((a, b) => (a.student.name || '').localeCompare(b.student.name || '', 'fa'));
-  }, [students, programs, enrollments, groups, selectedGradeFilter]);
-
     let totalStudyHours = 0;
     let totalDiscussionHours = 0;
 
@@ -1013,6 +929,11 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
       return true;
     });
   }, [allStudentsList, modalGradeFilter, modalSearchQuery]);
+
+  // Render the redesigned student-only discussion panel after all hooks have run
+  if (isStudentUser) {
+    return <StudentDiscussionPanel />;
+  }
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto font-vazir" dir="rtl">

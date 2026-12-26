@@ -167,6 +167,15 @@ async function enforceStudentMutationSecurity(
     return { allowed: true, data: rawData };
   }
 
+  // Students must update discussion partner selections strictly via /api/discussion/my-selection
+  if (collection === 'discussion_groups') {
+    return {
+      allowed: false,
+      status: 403,
+      reason: 'ثبت و ویرایش هم‌بحثی‌ها برای طلاب فقط از طریق مسیر امن گروه‌های بحثی مجاز است.'
+    };
+  }
+
   const identity = await resolveAuthoritativeStudentIdentity(callerUser);
   const targetId = String(explicitId || rawData?.id || '').trim();
   const existingDoc = targetId ? await getRawExistingDocById(collection, targetId) : null;
