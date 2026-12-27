@@ -54,6 +54,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import DeactivationModal from './DeactivationModal';
 import StudentRecordHistoryModal from './StudentRecordHistoryModal';
 import StudentExcelImportModal from './student/StudentExcelImportModal';
+import StudentQuickOverviewCard from './student/StudentQuickOverviewCard';
 import { getTodayShamsi } from '../lib/jalali';
 import { StudentCourseProgressService } from '../services/StudentCourseProgressService';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
@@ -3262,7 +3263,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
       <AnimatePresence>
         {viewingStudentSummary && (
           <div 
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-start sm:items-center justify-center p-4 overflow-y-auto"
             onClick={() => setViewingStudentSummary(null)}
           >
             <motion.div 
@@ -3271,17 +3272,17 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               transition={{ duration: 0.2 }}
               onClick={(e) => e.stopPropagation()}
-              className="max-w-xl w-full space-y-4 my-auto"
+              className="max-w-xl w-full space-y-3 my-auto"
               dir="rtl"
             >
               {/* Box 1: Student Primary Summary Info */}
-              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-2xl relative overflow-hidden">
-                <div className="flex items-start justify-between mb-5 border-b border-slate-100 pb-4">
-                  <div className="flex items-center gap-4">
+              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xl relative overflow-hidden">
+                <div className="flex items-start justify-between mb-4 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-3.5">
                     {viewingStudentSummary.photoUrl ? (
                       <img 
                         src={viewingStudentSummary.photoUrl} 
-                        alt={viewingStudentSummary.name} 
+                        alt={getStudentDisplayName(viewingStudentSummary)} 
                         onClick={(e) => {
                           e.stopPropagation();
                           setZoomedPhoto({ url: viewingStudentSummary.photoUrl!, name: getStudentDisplayName(viewingStudentSummary) });
@@ -3297,7 +3298,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-lg font-black text-slate-800 leading-tight">
-                          {viewingStudentSummary.name}
+                          {getStudentDisplayName(viewingStudentSummary)}
                         </h3>
                         <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold rounded-full">
                           {viewingStudentSummary.grade || 'نامشخص'}
@@ -3317,31 +3318,42 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  {/* Photo & Name */}
-                  <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-100 flex items-center gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  {/* Name */}
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-100 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
                       <User size={16} />
                     </div>
                     <div>
-                      <span className="text-[10px] font-bold text-slate-400 block">نام و نام خانوادگی</span>
-                      <span className="font-bold text-slate-800">{viewingStudentSummary.name}</span>
+                      <span className="text-[10px] font-bold text-slate-400 block">نام خانوادگی و نام</span>
+                      <span className="font-bold text-slate-800">{getStudentDisplayName(viewingStudentSummary)}</span>
+                    </div>
+                  </div>
+
+                  {/* National ID */}
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-100 flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                      <CreditCard size={16} />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-400 block">کد ملی</span>
+                      <span className="font-mono font-bold text-slate-800">{getStudentDisplayNationalId(viewingStudentSummary)}</span>
                     </div>
                   </div>
 
                   {/* Phone */}
-                  <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-100 flex items-center gap-3">
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-100 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
                       <Phone size={16} />
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 block">شماره همراه</span>
-                      <span className="font-bold text-slate-800">{viewingStudentSummary.phoneNumber || 'ثبت نشده'}</span>
+                      <span className="font-mono font-bold text-slate-800">{viewingStudentSummary.phoneNumber || 'ثبت نشده'}</span>
                     </div>
                   </div>
 
                   {/* Marital Status */}
-                  <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-100 flex items-center gap-3">
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-100 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                       <Heart size={16} />
                     </div>
@@ -3355,7 +3367,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                   </div>
 
                   {/* Living Status */}
-                  <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-100 flex items-center gap-3">
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-100 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
                       <Home size={16} />
                     </div>
@@ -3369,7 +3381,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                   </div>
 
                   {/* Hometown / Birthplace */}
-                  <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-100 flex items-center gap-3 sm:col-span-2">
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-100 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
                       <MapPin size={16} />
                     </div>
@@ -3381,8 +3393,15 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                 </div>
               </div>
 
-               {/* Box 2: Enrolled Lessons / Courses */}
-              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-2xl">
+              {/* Box 2: Compact Warnings, Main Courses Absences & Discussion Partners */}
+              <StudentQuickOverviewCard
+                student={viewingStudentSummary}
+                programs={programs}
+                enrollments={enrollments}
+              />
+
+              {/* Box 3: Enrolled Lessons / Courses */}
+              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xl">
                 <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2">
                     <div className="w-2 h-5 bg-indigo-600 rounded-full"></div>
