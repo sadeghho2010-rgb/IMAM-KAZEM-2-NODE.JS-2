@@ -510,9 +510,15 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
       const dayName = getShamsiDayOfWeekName(selectedDate);
       const nowIso = new Date().toISOString();
 
+      const existingInDb = getConsolidatedSessionLog(attendanceLogs || [], currentProgram.id, selectedDate, currentProgram.title);
+
       const studentsDetailList: StudentAttendanceDetail[] = classStudents.map(st => {
         const d = draftAttendance[String(st.id)];
         const currentStatus: AttendanceStatus = isCancelled ? 'unspecified' : (d?.status || 'unspecified');
+        const prevEntry = existingInDb?.students?.find(es =>
+          String(es.studentId) === String(st.id) ||
+          (st.nationalId && es.nationalId && String(es.nationalId) === String(st.nationalId))
+        );
 
         return {
           studentId: String(st.id),
@@ -520,7 +526,9 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
           nationalId: st.nationalId,
           status: currentStatus,
           lateMinutes: currentStatus === 'late' ? Math.min(180, Math.max(1, d?.lateMinutes || Math.max(5, attendanceRules.minLateMinutes || 4))) : undefined,
-          note: d?.note || (isCancelled ? 'تعطیلی کلاس' : undefined),
+          isTablighLeave: prevEntry?.isTablighLeave === true ? true : undefined,
+          excuseReason: prevEntry?.isTablighLeave === true ? prevEntry.excuseReason : undefined,
+          note: d?.note || (isCancelled ? 'تعطیلی کلاس' : (prevEntry?.isTablighLeave === true ? prevEntry.note : undefined)),
           recordedMethod: 'representative',
           recordedAt: nowIso,
           updatedAt: nowIso
@@ -530,8 +538,6 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
       const presentCount = isCancelled ? 0 : studentsDetailList.filter(s => s.status === 'present').length;
       const absentCount = isCancelled ? 0 : studentsDetailList.filter(s => s.status === 'absent').length;
       const lateCount = isCancelled ? 0 : studentsDetailList.filter(s => s.status === 'late').length;
-
-      const existingInDb = getConsolidatedSessionLog(attendanceLogs || [], currentProgram.id, selectedDate, currentProgram.title);
 
       const sessionLog: AttendanceSessionLog = {
         ...(existingInDb || {}),

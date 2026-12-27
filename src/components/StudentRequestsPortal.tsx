@@ -187,7 +187,7 @@ export default function StudentRequestsPortal() {
   const [officialReply, setOfficialReply] = useState('');
   const [rejectionReason, setRejectionReason] = useState('');
   const [isReplying, setIsReplying] = useState(false);
-  const [leaveClassStatuses, setLeaveClassStatuses] = useState<Record<string, 'approved' | 'rejected'>>({});
+  const [leaveClassStatuses, setLeaveClassStatuses] = useState<Record<string, 'approved' | 'rejected' | 'tabligh'>>({});
 
   // Followup conversational drafts
   const [followupDrafts, setFollowupDrafts] = useState<Record<string, string>>({});
@@ -695,7 +695,11 @@ export default function StudentRequestsPortal() {
   };
 
   // Submit Officer Review / Quick Status / Full Reply & Automatic Attendance Sync
-  const handleSaveOfficerReply = async (e?: React.FormEvent, overrideStatus?: StudentRequestStatus) => {
+  const handleSaveOfficerReply = async (
+    e?: React.FormEvent,
+    overrideStatus?: StudentRequestStatus,
+    overrideClassStatuses?: Record<string, 'approved' | 'rejected' | 'tabligh'>
+  ) => {
     if (e) e.preventDefault();
     const targetReq = selectedRequestForReview || selectedRequestDetail;
     if (!targetReq) return;
@@ -728,9 +732,10 @@ export default function StudentRequestsPortal() {
     // Leave request specific processing & Automatic Attendance Sync
     let updatedLeaveDetails = targetReq.leaveDetails;
     if (targetReq.isLeaveRequest && targetReq.leaveDetails) {
+      const effectiveClassStatuses = overrideClassStatuses || leaveClassStatuses;
       let updatedClasses = targetReq.leaveDetails.selectedClasses.map(c => {
         const key = `${c.programId}_${c.dateShamsi}`;
-        const newClassStatus = leaveClassStatuses[key] || c.status;
+        const newClassStatus = effectiveClassStatuses[key] || c.status;
         return {
           ...c,
           status: newClassStatus
@@ -741,7 +746,7 @@ export default function StudentRequestsPortal() {
       if (finalStatus === 'resolved') {
         updatedClasses = updatedClasses.map(c => ({
           ...c,
-          status: c.status === 'rejected' ? 'rejected' : 'approved'
+          status: c.status === 'rejected' ? 'rejected' : c.status === 'tabligh' ? 'tabligh' : 'approved'
         }));
       } else if (finalStatus === 'rejected') {
         updatedClasses = updatedClasses.map(c => ({
@@ -749,9 +754,9 @@ export default function StudentRequestsPortal() {
           status: 'rejected' as const
         }));
       } else if (!overrideStatus) {
-        const allApproved = updatedClasses.length > 0 && updatedClasses.every(c => c.status === 'approved');
+        const allApprovedOrTabligh = updatedClasses.length > 0 && updatedClasses.every(c => c.status === 'approved' || c.status === 'tabligh');
         const allRejected = updatedClasses.length > 0 && updatedClasses.every(c => c.status === 'rejected');
-        if (allApproved) {
+        if (allApprovedOrTabligh) {
           finalStatus = 'resolved';
         } else if (allRejected) {
           finalStatus = 'rejected';
@@ -768,41 +773,60 @@ export default function StudentRequestsPortal() {
       // AUTOMATIC ATTENDANCE SYNC IN attendanceRecords
       try {
         const attendanceLogs = await localDb.getDocs<AttendanceSessionLog>('attendance');
+        const nowIso = new Date().toISOString();
         
         for (const cls of updatedClasses) {
           const logId = `${cls.programId}_${cls.dateShamsi.replace(/\//g, '-')}`;
           let existingLog = attendanceLogs.find(l => l.id === logId || (l.programId === cls.programId && l.date === cls.dateShamsi));
 
-          const studentEntry: StudentAttendanceDetail = {
-            studentId: targetReq.studentId,
-            studentName: targetReq.studentName,
-            nationalId: targetReq.nationalCode,
-            status: cls.status === 'approved' ? 'excused' : 'absent',
-            isExcused: cls.status === 'approved',
-            excuseReason: cls.status === 'approved' ? 'قبول سیستمی درخواست مرخصی' : 'رد درخواست مرخصی',
-            note: cls.status === 'approved' ? 'قبول سیستمی درخواست مرخصی' : 'رد درخواست مرخصی توسط آموزش'
-          };
+          const existingStudents = existingLog ? [...(existingLog.students || [])] : [];
+          const sIdx = existingStudents.findIndex(s => 
+            s.studentId === targetReq.studentId || 
+            (targetReq.nationalCode && s.nationalId && s.nationalId === targetReq.nationalCode) ||
+            s.studentName === targetReq.studentName
+          );
+          const prevStudent = sIdx >= 0 ? existingStudents[sIdx] : undefined;
+
+          const studentEntry: StudentAttendanceDetail =
+            cls.status === 'tabligh'
+              ? {
+                  studentId: targetReq.studentId,
+                  studentName: targetReq.studentName,
+                  nationalId: targetReq.nationalCode,
+                  // نمایش غیبت حفظ می‌شود (اگر نماینده قبلاً وضعیت ثبت کرده باشد همان باقی می‌ماند و در غیر این صورت غیبت ثبت می‌شود)
+                  status: prevStudent?.status && prevStudent.status !== 'unspecified' ? prevStudent.status : 'absent',
+                  isExcused: false,
+                  isTablighLeave: true,
+                  excuseReason: 'مرخصی تبلیغی (در آمار حضور محسوب می‌شود)',
+                  note: 'مرخصی تبلیغی (در آمار و غیبت‌ها حضور محاسبه می‌شود)',
+                  updatedAt: nowIso
+                }
+              : {
+                  studentId: targetReq.studentId,
+                  studentName: targetReq.studentName,
+                  nationalId: targetReq.nationalCode,
+                  status: cls.status === 'approved' ? 'excused' : 'absent',
+                  isExcused: cls.status === 'approved',
+                  isTablighLeave: false,
+                  excuseReason: cls.status === 'approved' ? 'قبول سیستمی درخواست مرخصی' : 'رد درخواست مرخصی',
+                  note: cls.status === 'approved' ? 'قبول سیستمی درخواست مرخصی' : 'رد درخواست مرخصی توسط آموزش',
+                  updatedAt: nowIso
+                };
 
           if (existingLog) {
-            const updatedStudents = [...(existingLog.students || [])];
-            const sIdx = updatedStudents.findIndex(s => 
-              s.studentId === studentEntry.studentId || 
-              (s.nationalId && s.nationalId === studentEntry.nationalId) ||
-              s.studentName === studentEntry.studentName
-            );
-
             if (sIdx >= 0) {
-              updatedStudents[sIdx] = {
-                ...updatedStudents[sIdx],
+              existingStudents[sIdx] = {
+                ...existingStudents[sIdx],
                 ...studentEntry
               };
             } else {
-              updatedStudents.push(studentEntry);
+              existingStudents.push(studentEntry);
             }
 
             const updatedLog: AttendanceSessionLog = {
               ...existingLog,
-              students: updatedStudents
+              students: existingStudents,
+              updatedAt: nowIso
             };
 
             await localDb.saveDoc('attendance', updatedLog.id, updatedLog);
@@ -815,9 +839,10 @@ export default function StudentRequestsPortal() {
               date: cls.dateShamsi,
               dayOfWeek: cls.dayOfWeek,
               isCancelled: false,
-              notes: 'ثبت خودکار سیستمی بر اساس مرخصی آموزش',
+              notes: cls.status === 'tabligh' ? 'ثبت خودکار مرخصی تبلیغی توسط آموزش' : 'ثبت خودکار سیستمی بر اساس مرخصی آموزش',
               recordedByName: replierTitle,
-              recordedAt: new Date().toISOString(),
+              recordedAt: nowIso,
+              updatedAt: nowIso,
               students: [studentEntry]
             };
 
@@ -831,8 +856,14 @@ export default function StudentRequestsPortal() {
       finalStatus = 'in_progress';
     }
 
+    const allTabligh = Boolean(
+      targetReq.isLeaveRequest &&
+      updatedLeaveDetails?.selectedClasses?.length &&
+      updatedLeaveDetails.selectedClasses.every(c => c.status === 'tabligh')
+    );
+
     const finalTitle = finalStatus === 'resolved' 
-      ? (targetReq.isLeaveRequest ? 'موافقت با مرخصی (تکمیل شد)' : 'تکمیل و انجام شد')
+      ? (targetReq.isLeaveRequest ? (allTabligh ? 'تأیید مرخصی تبلیغی (حضور)' : 'موافقت با مرخصی (تکمیل شد)') : 'تکمیل و انجام شد')
       : finalStatus === 'rejected'
       ? (targetReq.isLeaveRequest ? 'عدم موافقت با مرخصی (رد شد)' : 'رد درخواست')
       : 'در حال بررسی و اقدام';
@@ -1806,9 +1837,12 @@ export default function StudentRequestsPortal() {
                   setOfficialReply(req.officialReply || '');
                   setRejectionReason(req.rejectionReason || '');
                   if (req.isLeaveRequest && req.leaveDetails) {
-                    const initMap: Record<string, 'approved' | 'rejected'> = {};
+                    const initMap: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
                     req.leaveDetails.selectedClasses.forEach(c => {
-                      initMap[`${c.programId}_${c.dateShamsi}`] = c.status === 'rejected' ? 'rejected' : 'approved';
+                      initMap[`${c.programId}_${c.dateShamsi}`] =
+                        c.status === 'approved' ? 'approved' :
+                        c.status === 'tabligh' ? 'tabligh' :
+                        'rejected';
                     });
                     setLeaveClassStatuses(initMap);
                   }
@@ -2056,9 +2090,12 @@ export default function StudentRequestsPortal() {
                                   setOfficialReply(req.officialReply || '');
                                   setRejectionReason(req.rejectionReason || '');
                                   if (req.isLeaveRequest && req.leaveDetails) {
-                                    const initMap: Record<string, 'approved' | 'rejected'> = {};
+                                    const initMap: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
                                     req.leaveDetails.selectedClasses.forEach(c => {
-                                      initMap[`${c.programId}_${c.dateShamsi}`] = c.status === 'rejected' ? 'rejected' : 'approved';
+                                      initMap[`${c.programId}_${c.dateShamsi}`] =
+                                        c.status === 'approved' ? 'approved' :
+                                        c.status === 'tabligh' ? 'tabligh' :
+                                        'rejected';
                                     });
                                     setLeaveClassStatuses(initMap);
                                   }
@@ -2241,7 +2278,7 @@ export default function StudentRequestsPortal() {
                           <button
                             type="button"
                             onClick={() => {
-                              const allAppr: Record<string, 'approved' | 'rejected'> = {};
+                              const allAppr: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
                               selectedRequestDetail.leaveDetails?.selectedClasses.forEach(c => {
                                 allAppr[`${c.programId}_${c.dateShamsi}`] = 'approved';
                               });
@@ -2256,7 +2293,7 @@ export default function StudentRequestsPortal() {
                           <button
                             type="button"
                             onClick={() => {
-                              const allRej: Record<string, 'approved' | 'rejected'> = {};
+                              const allRej: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
                               selectedRequestDetail.leaveDetails?.selectedClasses.forEach(c => {
                                 allRej[`${c.programId}_${c.dateShamsi}`] = 'rejected';
                               });
@@ -2268,6 +2305,21 @@ export default function StudentRequestsPortal() {
                             <X size={13} />
                             <span>مخالفت با تمام کلاس‌ها</span>
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const allTabligh: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
+                              selectedRequestDetail.leaveDetails?.selectedClasses.forEach(c => {
+                                allTabligh[`${c.programId}_${c.dateShamsi}`] = 'tabligh';
+                              });
+                              setLeaveClassStatuses(allTabligh);
+                              setReplyStatus('resolved');
+                            }}
+                            className="px-2.5 py-1 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-[11px] font-black transition-all cursor-pointer shadow-2xs flex items-center gap-1"
+                          >
+                            <CheckCircle2 size={13} />
+                            <span>مرخصی تبلیغی برای همه</span>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -2275,46 +2327,61 @@ export default function StudentRequestsPortal() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {selectedRequestDetail.leaveDetails.selectedClasses.map((cls, idx) => {
                         const key = `${cls.programId}_${cls.dateShamsi}`;
-                        const currentSt = leaveClassStatuses[key] || cls.status;
+                        const currentSt = leaveClassStatuses[key] || (
+                          cls.status === 'approved' ? 'approved' :
+                          cls.status === 'tabligh' ? 'tabligh' :
+                          'rejected'
+                        );
 
                         return (
-                          <div key={idx} className="p-3 bg-white border border-amber-200 rounded-xl flex items-center justify-between text-xs gap-2">
+                          <div key={idx} className="p-3 bg-white border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-2">
                             <div>
                               <span className="font-bold text-slate-900 block">{cls.dayOfWeek} ({cls.dateShamsi})</span>
                               <span className="text-[11px] text-slate-600 font-medium">{cls.programTitle}</span>
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex flex-wrap items-center gap-1 shrink-0">
                               {!isStudentUser ? (
                                 <>
                                   <button
                                     type="button"
                                     onClick={() => setLeaveClassStatuses(prev => ({ ...prev, [key]: 'approved' }))}
                                     className={cn(
-                                      "px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer",
+                                      "px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer",
                                       currentSt === 'approved' ? "bg-emerald-600 text-white shadow-xs" : "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                     )}
                                   >
-                                    موافق
+                                    موافق (موجه)
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setLeaveClassStatuses(prev => ({ ...prev, [key]: 'rejected' }))}
                                     className={cn(
-                                      "px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer",
+                                      "px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer",
                                       currentSt === 'rejected' ? "bg-rose-600 text-white shadow-xs" : "bg-rose-50 text-rose-700 border border-rose-200"
                                     )}
                                   >
-                                    مخالف
+                                    مخالف (غیرموجه)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLeaveClassStatuses(prev => ({ ...prev, [key]: 'tabligh' }))}
+                                    className={cn(
+                                      "px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer",
+                                      currentSt === 'tabligh' ? "bg-violet-600 text-white shadow-xs" : "bg-violet-50 text-violet-700 border border-violet-200"
+                                    )}
+                                  >
+                                    مرخصی تبلیغی
                                   </button>
                                 </>
                               ) : (
                                 <span className={cn(
                                   "px-2 py-0.5 rounded text-[10px] font-black",
                                   cls.status === 'approved' ? "bg-emerald-200 text-emerald-900" :
+                                  cls.status === 'tabligh' ? "bg-violet-200 text-violet-900" :
                                   cls.status === 'rejected' ? "bg-rose-200 text-rose-900" : "bg-amber-100 text-amber-900"
                                 )}>
-                                  {cls.status === 'approved' ? '🟢 موجه' : cls.status === 'rejected' ? '🔴 غیرموجه' : '🟡 در انتظار'}
+                                  {cls.status === 'approved' ? '🟢 موجه' : cls.status === 'tabligh' ? '🟣 مرخصی تبلیغی (حضور)' : cls.status === 'rejected' ? '🔴 غیرموجه' : '🟡 در انتظار'}
                                 </span>
                               )}
                             </div>
@@ -2324,16 +2391,19 @@ export default function StudentRequestsPortal() {
                     </div>
 
                     {!isStudentUser && (
-                      <div className="pt-2 flex items-center justify-end">
+                      <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-amber-900/80 font-medium">
+                          پیش‌فرض کلاس‌های بررسی‌نشده «مخالف (غیرموجه)» است. در حالت «مرخصی تبلیغی»، غیبت نمایش داده می‌شود اما در آمار حضور محسوب می‌شود.
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
-                            const allAppr: Record<string, 'approved' | 'rejected'> = {};
+                            const allAppr: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
                             selectedRequestDetail.leaveDetails?.selectedClasses.forEach(c => {
                               allAppr[`${c.programId}_${c.dateShamsi}`] = 'approved';
                             });
                             setLeaveClassStatuses(allAppr);
-                            handleSaveOfficerReply(undefined, 'resolved');
+                            handleSaveOfficerReply(undefined, 'resolved', allAppr);
                           }}
                           className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
                         >
@@ -2901,34 +2971,47 @@ export default function StudentRequestsPortal() {
               {/* LEAVE REQUEST CLASS APPROVAL TABLE FOR OFFICER */}
               {selectedRequestForReview.isLeaveRequest && selectedRequestForReview.leaveDetails && (
                 <div className="space-y-3 p-4 bg-amber-50/80 border border-amber-200 rounded-2xl">
-                  <div className="flex items-center justify-between font-black text-xs text-amber-950 border-b border-amber-200 pb-2">
-                    <span>جدول آموزشی کلاس‌های مرخصی طلبه جهت موافقت یا مخالفت:</span>
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-black text-xs text-amber-950 border-b border-amber-200 pb-2">
+                    <span>جدول آموزشی کلاس‌های مرخصی طلبه جهت موافقت، مخالفت یا مرخصی تبلیغی:</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
-                          const allAppr: Record<string, 'approved' | 'rejected'> = {};
+                          const allAppr: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
                           selectedRequestForReview.leaveDetails?.selectedClasses.forEach(c => {
                             allAppr[`${c.programId}_${c.dateShamsi}`] = 'approved';
                           });
                           setLeaveClassStatuses(allAppr);
                         }}
-                        className="px-2 py-1 bg-emerald-600 text-white rounded text-[11px] font-bold"
+                        className="px-2 py-1 bg-emerald-600 text-white rounded text-[11px] font-bold cursor-pointer"
                       >
-                        موافقت با تمام کلاس‌ها
+                        موافقت با همه
                       </button>
                       <button
                         type="button"
                         onClick={() => {
-                          const allRej: Record<string, 'approved' | 'rejected'> = {};
+                          const allRej: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
                           selectedRequestForReview.leaveDetails?.selectedClasses.forEach(c => {
                             allRej[`${c.programId}_${c.dateShamsi}`] = 'rejected';
                           });
                           setLeaveClassStatuses(allRej);
                         }}
-                        className="px-2 py-1 bg-rose-600 text-white rounded text-[11px] font-bold"
+                        className="px-2 py-1 bg-rose-600 text-white rounded text-[11px] font-bold cursor-pointer"
                       >
-                        مخالفت با تمام کلاس‌ها
+                        مخالفت با همه
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allTabligh: Record<string, 'approved' | 'rejected' | 'tabligh'> = {};
+                          selectedRequestForReview.leaveDetails?.selectedClasses.forEach(c => {
+                            allTabligh[`${c.programId}_${c.dateShamsi}`] = 'tabligh';
+                          });
+                          setLeaveClassStatuses(allTabligh);
+                        }}
+                        className="px-2 py-1 bg-violet-600 text-white rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        مرخصی تبلیغی برای همه
                       </button>
                     </div>
                   </div>
@@ -2936,7 +3019,11 @@ export default function StudentRequestsPortal() {
                   <div className="space-y-2">
                     {selectedRequestForReview.leaveDetails.selectedClasses.map((cls, idx) => {
                       const key = `${cls.programId}_${cls.dateShamsi}`;
-                      const currentSt = leaveClassStatuses[key] || cls.status;
+                      const currentSt = leaveClassStatuses[key] || (
+                        cls.status === 'approved' ? 'approved' :
+                        cls.status === 'tabligh' ? 'tabligh' :
+                        'rejected'
+                      );
 
                       return (
                         <div key={idx} className={cn("p-3 bg-white border border-amber-200 rounded-xl flex justify-between text-xs gap-3", isAdminMobile ? "flex-col items-stretch" : "items-center")}>
@@ -2945,16 +3032,16 @@ export default function StudentRequestsPortal() {
                             <span className="text-[11px] text-slate-500">{cls.teacherName || 'استاد'}</span>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                             <button
                               type="button"
                               onClick={() => setLeaveClassStatuses(prev => ({ ...prev, [key]: 'approved' }))}
                               className={cn(
-                                "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1",
+                                "px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1",
                                 currentSt === 'approved' ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-700 border border-emerald-200"
                               )}
                             >
-                              <Check size={14} />
+                              <Check size={13} />
                               <span>موافقت (موجه)</span>
                             </button>
 
@@ -2962,12 +3049,24 @@ export default function StudentRequestsPortal() {
                               type="button"
                               onClick={() => setLeaveClassStatuses(prev => ({ ...prev, [key]: 'rejected' }))}
                               className={cn(
-                                "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1",
+                                "px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1",
                                 currentSt === 'rejected' ? "bg-rose-600 text-white" : "bg-rose-50 text-rose-700 border border-rose-200"
                               )}
                             >
-                              <X size={14} />
+                              <X size={13} />
                               <span>مخالفت (غیرموجه)</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setLeaveClassStatuses(prev => ({ ...prev, [key]: 'tabligh' }))}
+                              className={cn(
+                                "px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1",
+                                currentSt === 'tabligh' ? "bg-violet-600 text-white" : "bg-violet-50 text-violet-700 border border-violet-200"
+                              )}
+                            >
+                              <CheckCircle2 size={13} />
+                              <span>مرخصی تبلیغی</span>
                             </button>
                           </div>
                         </div>

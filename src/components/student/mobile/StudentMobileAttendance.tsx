@@ -173,6 +173,7 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
       status: 'present' | 'absent' | 'late' | 'excused' | 'unspecified';
       lateMinutes?: number;
       excuseReason?: string;
+      isTablighLeave?: boolean;
       notes?: string;
     }> = [];
 
@@ -207,6 +208,7 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
           status: finalStatus,
           lateMinutes: detail.lateMinutes,
           excuseReason: detail.excuseReason,
+          isTablighLeave: detail.isTablighLeave === true,
           notes: rec.notes,
         });
       }
@@ -235,7 +237,7 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
     let excused = 0;
     let late = 0;
     dateFilteredEvents.forEach((e) => {
-      if (e.status === 'present') present++;
+      if (e.isTablighLeave || e.status === 'present') present++;
       else if (e.status === 'absent') absent++;
       else if (e.status === 'excused') excused++;
       else if (e.status === 'late') late++;
@@ -253,9 +255,9 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
   const filteredEvents = useMemo(() => {
     return dateFilteredEvents.filter((e) => {
       if (selectedProgramFilter !== 'all' && e.programId !== selectedProgramFilter) return false;
-      if (selectedFilter === 'absent') return e.status === 'absent';
-      if (selectedFilter === 'late') return e.status === 'late';
-      if (selectedFilter === 'excused') return e.status === 'excused';
+      if (selectedFilter === 'absent') return e.status === 'absent' && !e.isTablighLeave;
+      if (selectedFilter === 'late') return e.status === 'late' && !e.isTablighLeave;
+      if (selectedFilter === 'excused') return e.status === 'excused' && !e.isTablighLeave;
       return true;
     });
   }, [dateFilteredEvents, selectedFilter, selectedProgramFilter]);
@@ -263,10 +265,10 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
   const courseSummaries = useMemo(() => {
     return enrolledPrograms.map((p) => {
       const courseEvents = dateFilteredEvents.filter((e) => e.programId === p.id);
-      const abs = courseEvents.filter((e) => e.status === 'absent').length;
-      const exc = courseEvents.filter((e) => e.status === 'excused').length;
-      const pres = courseEvents.filter((e) => e.status === 'present').length;
-      const lt = courseEvents.filter((e) => e.status === 'late').length;
+      const abs = courseEvents.filter((e) => !e.isTablighLeave && e.status === 'absent').length;
+      const exc = courseEvents.filter((e) => !e.isTablighLeave && e.status === 'excused').length;
+      const pres = courseEvents.filter((e) => e.isTablighLeave || e.status === 'present').length;
+      const lt = courseEvents.filter((e) => !e.isTablighLeave && e.status === 'late').length;
       return {
         id: p.id,
         title: p.title,
@@ -620,7 +622,7 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
                     </div>
                   </div>
 
-                  <div className="shrink-0">
+                  <div className="shrink-0 flex flex-col items-end gap-1">
                     {isPresent && (
                       <span className="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-800 text-[10px] font-black border border-emerald-200 flex items-center gap-1">
                         <CheckCircle2 size={12} />
@@ -631,6 +633,11 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
                       <span className="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-800 text-[10px] font-black border border-rose-200 flex items-center gap-1">
                         <XCircle size={12} />
                         <span>غیبت</span>
+                      </span>
+                    )}
+                    {ev.isTablighLeave && (
+                      <span className="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-800 text-[9px] font-black border border-violet-200">
+                        مرخصی تبلیغی (حضور)
                       </span>
                     )}
                     {isLate && (

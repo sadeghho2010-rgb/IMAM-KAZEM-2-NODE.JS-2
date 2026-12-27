@@ -41,7 +41,9 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   XCircle,
-  DoorOpen
+  DoorOpen,
+  Search,
+  ChevronDown
 } from 'lucide-react';
 import { localDb } from '../lib/localDb';
 import { 
@@ -89,7 +91,26 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
   const [students, setStudents] = useState<Student[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>(initialStudentId || '');
   const [searchFilter, setSearchFilter] = useState('');
+  const [isStudentPickerOpen, setIsStudentPickerOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const selectedStudentIdRef = useRef<string>(initialStudentId || '');
+  const lastLoadedStudentIdRef = useRef<string>('');
+  const studentPickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    selectedStudentIdRef.current = selectedStudentId;
+  }, [selectedStudentId]);
+
+  useEffect(() => {
+    if (!isStudentPickerOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (studentPickerRef.current && !studentPickerRef.current.contains(e.target as Node)) {
+        setIsStudentPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isStudentPickerOpen]);
 
   // Custom API Key state
   const [customApiKey, setCustomApiKey] = useState<string>(() => {
@@ -161,11 +182,15 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
   const [showPdfConfirmModal, setShowPdfConfirmModal] = useState(false);
   const [includeManagerComments, setIncludeManagerComments] = useState(true);
 
-  // Fetch ACTIVE student list only
+  // Fetch ACTIVE student list only (silent background refreshes never collapse/jump the page)
   useEffect(() => {
-    const fetchStudents = async () => {
+    let isCancelled = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const fetchStudents = async (isBackgroundRefresh = false) => {
       try {
         const rawList = await localDb.getDocs<Student>('students');
+        if (isCancelled) return;
         const activeList = rawList.filter(s => s.isActive);
         let list = filterStudents(activeList, true);
 
@@ -179,33 +204,55 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
           );
           if (matched) {
             list = [matched];
-            setSelectedStudentId(matched.id);
-            fetchStudentFullDataWithStudents(matched.id, [matched]);
-            setStudents(list);
+            setStudents(prev => (prev.length === 1 && prev[0].id === matched.id && prev[0].name === matched.name ? prev : list));
+            if (selectedStudentIdRef.current !== matched.id) {
+              setSelectedStudentId(matched.id);
+              selectedStudentIdRef.current = matched.id;
+            }
+            const shouldBeSilent = isBackgroundRefresh && lastLoadedStudentIdRef.current === matched.id;
+            fetchStudentFullDataWithStudents(matched.id, [matched], shouldBeSilent);
             return;
           }
         }
 
         list.sort(compareStudentsByLastName);
-        setStudents(list);
-
-        const targetId = selectedStudentId || initialStudentId;
-        if (targetId) {
-          if (!selectedStudentId && initialStudentId) {
-            setSelectedStudentId(initialStudentId);
+        setStudents(prev => {
+          if (
+            prev.length === list.length &&
+            prev.every((p, idx) => p.id === list[idx].id && p.name === list[idx].name && p.grade === list[idx].grade && p.photoUrl === list[idx].photoUrl)
+          ) {
+            return prev;
           }
-          fetchStudentFullDataWithStudents(targetId, list);
+          return list;
+        });
+
+        const targetId = selectedStudentIdRef.current || initialStudentId;
+        if (targetId) {
+          if (!selectedStudentIdRef.current && initialStudentId) {
+            setSelectedStudentId(initialStudentId);
+            selectedStudentIdRef.current = initialStudentId;
+          }
+          const shouldBeSilent = isBackgroundRefresh || lastLoadedStudentIdRef.current === targetId;
+          fetchStudentFullDataWithStudents(targetId, list, shouldBeSilent);
         }
       } catch (err) {
         console.error("Error fetching students:", err);
       }
     };
-    fetchStudents();
+
+    fetchStudents(false);
     const unsub = localDb.subscribe(() => {
-      fetchStudents();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        fetchStudents(true);
+      }, 300);
     });
-    return () => unsub();
-  }, [currentMentorId, currentMentor.id, shahpooriFilter, selectedStudentId, isStudentUser, currentUser]);
+    return () => {
+      isCancelled = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsub();
+    };
+  }, [currentMentorId, currentMentor.id, shahpooriFilter, isStudentUser, currentUser?.id, initialStudentId]);
 
   // Full App Export Function
   const handleExportFullData = async () => {
@@ -296,20 +343,25 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
   };
 
   useEffect(() => {
-    if (initialStudentId) {
+    if (initialStudentId && initialStudentId !== lastLoadedStudentIdRef.current) {
       setSelectedStudentId(initialStudentId);
+      selectedStudentIdRef.current = initialStudentId;
       if (students.length > 0) {
-        fetchStudentFullDataWithStudents(initialStudentId, students);
+        fetchStudentFullDataWithStudents(initialStudentId, students, false);
       }
     }
   }, [initialStudentId]);
 
-  const fetchStudentFullDataWithStudents = async (studentId: string, studentList: Student[]) => {
+  const fetchStudentFullDataWithStudents = async (studentId: string, studentList: Student[], silent = false) => {
     if (!studentId) {
+      lastLoadedStudentIdRef.current = '';
       setStudentDetails(null);
       return;
     }
-    setLoading(true);
+    const isSameStudent = lastLoadedStudentIdRef.current === studentId;
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const student = studentList.find(s => s.id === studentId);
       if (!student) return;
@@ -474,7 +526,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
             }
             courseAbsenceMap[pTitle].total++;
 
-            if (studentDetail.status === 'present' || studentDetail.status === 'حاضر') {
+            if (studentDetail.isTablighLeave === true || studentDetail.status === 'present' || studentDetail.status === 'حاضر') {
               presentCount++;
               courseAbsenceMap[pTitle].present++;
             } else if (studentDetail.status === 'absent' || studentDetail.status === 'غایب' || studentDetail.status === 'غیبت') {
@@ -499,7 +551,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
           }
           courseAbsenceMap[pTitle].total++;
 
-          if (attLog.status === 'present' || attLog.status === 'حاضر') {
+          if (attLog.isTablighLeave === true || attLog.status === 'present' || attLog.status === 'حاضر') {
             presentCount++;
             courseAbsenceMap[pTitle].present++;
           } else if (attLog.status === 'absent' || attLog.status === 'غایب' || attLog.status === 'غیبت') {
@@ -585,17 +637,25 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
         attendanceSummary
       });
 
-      setChatMessages([]);
+      const switchedStudent = !isSameStudent;
+      lastLoadedStudentIdRef.current = studentId;
+
+      if (switchedStudent && !silent) {
+        setChatMessages([]);
+      }
 
     } catch (error) {
       console.error("Error fetching student details:", error);
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
 
   const fetchStudentFullData = (studentId: string) => {
-    fetchStudentFullDataWithStudents(studentId, students);
+    selectedStudentIdRef.current = studentId;
+    fetchStudentFullDataWithStudents(studentId, students, false);
   };
 
   // Save API Key
@@ -974,15 +1034,26 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
   };
 
   const filteredStudents = students.filter(s => {
-    const q = searchFilter.toLowerCase();
+    const q = searchFilter.trim().toLowerCase();
+    if (!q) return true;
     return (
-      !q ||
       s.name.toLowerCase().includes(q) ||
       formatStudentDisplayName(s).toLowerCase().includes(q) ||
-      (s.nationalId && s.nationalId.includes(searchFilter)) ||
-      ((s as any).code && (s as any).code.includes(searchFilter))
+      (s.nationalId && s.nationalId.toLowerCase().includes(q)) ||
+      (s.studentCode && s.studentCode.toLowerCase().includes(q)) ||
+      ((s as any).code && String((s as any).code).toLowerCase().includes(q)) ||
+      (s.grade && s.grade.toLowerCase().includes(q))
     );
   });
+
+  const selectedStudentObj = students.find(s => s.id === selectedStudentId) || null;
+
+  const handleSelectStudentFromPicker = (studentId: string) => {
+    setSelectedStudentId(studentId);
+    setIsStudentPickerOpen(false);
+    setSearchFilter('');
+    fetchStudentFullData(studentId);
+  };
 
   const studyMetrics = getStudyMetrics();
   const commMetrics = getCommentsMetrics();
@@ -1021,21 +1092,47 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
             },
           ]}
           extraContent={
-            <select
-              className="w-full min-h-[42px] px-3 py-2 bg-white text-slate-900 border border-indigo-200 rounded-xl text-xs font-black outline-hidden"
-              value={selectedStudentId}
-              onChange={(e) => {
-                setSelectedStudentId(e.target.value);
-                fetchStudentFullData(e.target.value);
-              }}
-            >
-              <option value="">انتخاب طلبه جهت بررسی (فقط فعال)...</option>
-              {filteredStudents.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {formatStudentDisplayName(s)} {s.grade ? `(پایه ${s.grade})` : ''}
+            <div className="space-y-2">
+              <div className="relative">
+                <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchFilter}
+                  onChange={(e) => setSearchFilter(e.target.value)}
+                  placeholder="جستجوی نام، کد ملی یا پایه طلبه..."
+                  className="w-full min-h-[38px] pr-9 pl-8 py-1.5 bg-white text-slate-900 border border-indigo-200 rounded-xl text-xs font-bold outline-hidden placeholder:text-slate-400 placeholder:font-medium"
+                />
+                {searchFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchFilter('')}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    aria-label="پاک کردن جستجو"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+              <select
+                className="w-full min-h-[42px] px-3 py-2 bg-white text-slate-900 border border-indigo-200 rounded-xl text-xs font-black outline-hidden"
+                value={selectedStudentId}
+                onChange={(e) => {
+                  setSelectedStudentId(e.target.value);
+                  fetchStudentFullData(e.target.value);
+                }}
+              >
+                <option value="">
+                  {searchFilter.trim()
+                    ? `نتایج جستجو (${filteredStudents.length} طلبه)...`
+                    : 'انتخاب طلبه جهت بررسی (فقط فعال)...'}
                 </option>
-              ))}
-            </select>
+                {filteredStudents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {formatStudentDisplayName(s)} {s.grade ? `(پایه ${s.grade})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
           }
         />
       ) : (
@@ -1063,22 +1160,82 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
               <span>طلبه: {studentDetails?.info ? formatStudentDisplayName(studentDetails.info) : formatStudentDisplayName(currentUser?.fullName || currentUser?.name)}</span>
             </div>
           ) : (
-            <div className="relative flex-1 md:w-64">
-              <select
-                className="w-full pl-8 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:border-indigo-500 focus:outline-none transition-all shadow-sm"
-                value={selectedStudentId}
-                onChange={(e) => {
-                  setSelectedStudentId(e.target.value);
-                  fetchStudentFullData(e.target.value);
-                }}
+            <div ref={studentPickerRef} className="relative flex-1 md:w-72">
+              <button
+                type="button"
+                onClick={() => setIsStudentPickerOpen(prev => !prev)}
+                className="w-full pl-3 pr-3.5 py-2.5 bg-slate-50 hover:bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-between gap-2 transition-all shadow-sm cursor-pointer"
               >
-                <option value="">انتخاب طلبه جهت بررسی (فقط فعال)...</option>
-                {filteredStudents.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {formatStudentDisplayName(s)} {s.grade ? `(پایه ${s.grade})` : ''}
-                  </option>
-                ))}
-              </select>
+                <span className="truncate flex items-center gap-1.5">
+                  <Search size={14} className="text-indigo-500 shrink-0" />
+                  <span className={selectedStudentObj ? 'text-slate-900' : 'text-slate-500 font-medium'}>
+                    {selectedStudentObj
+                      ? `${formatStudentDisplayName(selectedStudentObj)}${selectedStudentObj.grade ? ` (${selectedStudentObj.grade})` : ''}`
+                      : 'جستجو و انتخاب طلبه (فقط فعال)...'}
+                  </span>
+                </span>
+                <ChevronDown size={15} className={cn('text-slate-400 shrink-0 transition-transform', isStudentPickerOpen && 'rotate-180')} />
+              </button>
+
+              {isStudentPickerOpen && (
+                <div className="absolute right-0 left-0 mt-1.5 z-40 bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden">
+                  <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+                    <div className="relative">
+                      <Search size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                      <input
+                        type="text"
+                        autoFocus
+                        value={searchFilter}
+                        onChange={(e) => setSearchFilter(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') setIsStudentPickerOpen(false);
+                        }}
+                        placeholder="جستجوی نام، فامیل، کد ملی یا پایه..."
+                        className="w-full pr-8 pl-7 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder:text-slate-400 placeholder:font-medium focus:outline-none focus:border-indigo-500"
+                      />
+                      {searchFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchFilter('')}
+                          className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          aria-label="پاک کردن جستجو"
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {filteredStudents.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400 font-medium">
+                        طلبه‌ای با این مشخصات یافت نشد.
+                      </div>
+                    ) : (
+                      filteredStudents.map(s => {
+                        const isSelected = s.id === selectedStudentId;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => handleSelectStudentFromPicker(s.id)}
+                            className={cn(
+                              'w-full px-3.5 py-2.5 text-right flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer',
+                              isSelected
+                                ? 'bg-indigo-50 text-indigo-800 font-black'
+                                : 'hover:bg-slate-50 text-slate-700 font-bold'
+                            )}
+                          >
+                            <span className="truncate">{formatStudentDisplayName(s)}</span>
+                            <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                              {s.grade || ''}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1631,7 +1788,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
 
             {/* Column 5: وضعیت حضور، غیبت‌ها و اخطارها (اصلاح ۱ و ۲ کارنامه) */}
             <div 
-              onClick={() => onNavigate?.('attendance', selectedStudentId)}
+              onClick={() => onNavigate?.('attendance-report', selectedStudentId)}
               className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between cursor-pointer hover:border-indigo-400 transition-all group h-full"
             >
               <div>
@@ -1700,7 +1857,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
               </div>
 
               <div className="pt-3 border-t border-slate-100 mt-4 flex items-center justify-between text-[11px] font-bold text-indigo-600">
-                <span>مشاهده کامل پرونده حضور و غیبت</span>
+                <span>مشاهده گزارش و آمار غیبت‌ها</span>
                 <ChevronLeft size={16} className="group-hover:-translate-x-1 transition-transform" />
               </div>
             </div>

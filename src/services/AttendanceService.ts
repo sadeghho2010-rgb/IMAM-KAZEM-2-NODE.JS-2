@@ -146,6 +146,7 @@ export class AttendanceService {
       lateMinutes?: number;
       isExcused?: boolean;
       excuseReason?: string;
+      isTablighLeave?: boolean;
       hasEducationalWarning?: boolean;
     }> = [];
 
@@ -170,6 +171,7 @@ export class AttendanceService {
           lateMinutes: studentRecord.lateMinutes,
           isExcused: studentRecord.isExcused,
           excuseReason: studentRecord.excuseReason,
+          isTablighLeave: studentRecord.isTablighLeave,
           hasEducationalWarning: studentRecord.hasEducationalWarning
         });
       }
@@ -177,10 +179,10 @@ export class AttendanceService {
 
     // Calculate Summary Stats
     const totalSessions = studentHistory.length;
-    const presentCount = studentHistory.filter(h => h.status === 'present').length;
-    const absentCount = studentHistory.filter(h => h.status === 'absent' && !h.isExcused).length;
-    const excusedCount = studentHistory.filter(h => h.status === 'excused' || (h.status === 'absent' && h.isExcused)).length;
-    const lateCount = studentHistory.filter(h => h.status === 'late').length;
+    const presentCount = studentHistory.filter(h => h.isTablighLeave || h.status === 'present').length;
+    const absentCount = studentHistory.filter(h => !h.isTablighLeave && h.status === 'absent' && !h.isExcused).length;
+    const excusedCount = studentHistory.filter(h => !h.isTablighLeave && (h.status === 'excused' || (h.status === 'absent' && h.isExcused))).length;
+    const lateCount = studentHistory.filter(h => !h.isTablighLeave && h.status === 'late').length;
 
     return {
       studentId,
@@ -264,7 +266,7 @@ export class AttendanceService {
     sessions.forEach(s => {
       s.students?.forEach(st => {
         totalAttendanceMarks++;
-        if (st.status === 'present') totalPresent++;
+        if (st.isTablighLeave || st.status === 'present') totalPresent++;
         else if (st.status === 'absent' && !st.isExcused) totalAbsent++;
         else if (st.status === 'excused' || (st.status === 'absent' && st.isExcused)) totalExcused++;
         else if (st.status === 'late') totalLate++;

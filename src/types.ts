@@ -70,6 +70,7 @@ export interface StudentAttendanceDetail {
   lateMinutes?: number;
   isExcused?: boolean;
   excuseReason?: string;
+  isTablighLeave?: boolean; // مرخصی تبلیغی: غیبت نمایش داده می‌شود اما در آمار حضور محسوب می‌شود
   hasEducationalWarning?: boolean;
   warningRegisteredBy?: string;
   warningRegisteredAt?: string;
@@ -2184,7 +2185,7 @@ export interface LeaveRequestedClass {
   dayOfWeek: string;  // e.g. "شنبه"
   time?: string;
   teacherName?: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'tabligh';
   officerNote?: string;
 }
 

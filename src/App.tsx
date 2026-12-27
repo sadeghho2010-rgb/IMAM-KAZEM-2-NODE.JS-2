@@ -184,6 +184,7 @@ function AppContent() {
   const [navigationHistory, setNavigationHistory] = useState<string[]>(['dashboard']);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Closed by default
   const [selectedStudentIdForTab, setSelectedStudentIdForTab] = useState<string | undefined>(undefined);
+  const [attendanceInitialSubTab, setAttendanceInitialSubTab] = useState<'record' | 'report' | 'class_status' | undefined>(undefined);
   const [isBugModalOpen, setIsBugModalOpen] = useState(false);
   const [bugModalInitialValues, setBugModalInitialValues] = useState<{
     title?: string;
@@ -254,20 +255,27 @@ function AppContent() {
 
   const navigateToTab = (tab: string, studentId?: string) => {
     const currentActive = activeTab;
+    const isAttendanceReportRoute = tab === 'attendance-report' || tab === 'attendance:report';
+    const targetTab = isAttendanceReportRoute ? 'attendance' : tab;
+    if (isAttendanceReportRoute) {
+      setAttendanceInitialSubTab('report');
+    } else if (targetTab === 'attendance') {
+      setAttendanceInitialSubTab(undefined);
+    }
     setSelectedStudentIdForTab(studentId || undefined);
     setNavigationHistory(prev => {
-      if (prev[prev.length - 1] === tab) return prev;
-      return [...prev, tab];
+      if (prev[prev.length - 1] === targetTab) return prev;
+      return [...prev, targetTab];
     });
-    if (tab === 'dashboard') {
+    if (targetTab === 'dashboard') {
       setDashboardCategoryGroup(null);
     }
-    setActiveTab(tab);
-    if (tab !== currentActive) {
-      if (tab !== 'dashboard' && currentActive === 'dashboard') {
-        window.history.pushState({ appTab: tab }, '', window.location.href);
+    setActiveTab(targetTab);
+    if (targetTab !== currentActive) {
+      if (targetTab !== 'dashboard' && currentActive === 'dashboard') {
+        window.history.pushState({ appTab: targetTab }, '', window.location.href);
       } else {
-        window.history.replaceState({ appTab: tab }, '', window.location.href);
+        window.history.replaceState({ appTab: targetTab }, '', window.location.href);
       }
     }
   };
@@ -508,7 +516,7 @@ function AppContent() {
         if (isStudentMobile) {
           return <StudentMobileAttendance onNavigateTab={handleNavigate} />;
         }
-        return <AttendanceAndStats initialStudentId={selectedStudentIdForTab} />;
+        return <AttendanceAndStats initialStudentId={selectedStudentIdForTab} initialSubTab={attendanceInitialSubTab} />;
       case 'warnings-management':
         return <StudentWarningsManagement />;
       case 'rep-attendance':

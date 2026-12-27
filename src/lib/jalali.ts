@@ -353,11 +353,13 @@ export function getConsolidatedSessionLog(
 
           // If the older log has an explicitly newer student-level timestamp (e.g. self-reporting), adopt s.
           // Otherwise, because existing comes from a newer log, existing takes priority, but merge extra fields from s.
-          if (isSNewer || (isExistingUnspecified && isSValid)) {
-            studentMap.set(key, { ...existing, ...sWithTs });
-          } else {
-            studentMap.set(key, { ...sWithTs, ...existing });
+          const mergedStudent = (isSNewer || (isExistingUnspecified && isSValid))
+            ? { ...existing, ...sWithTs }
+            : { ...sWithTs, ...existing };
+          if (mergedStudent.isTablighLeave === undefined && (existing.isTablighLeave === true || sWithTs.isTablighLeave === true)) {
+            mergedStudent.isTablighLeave = true;
           }
+          studentMap.set(key, mergedStudent);
         }
       });
     }

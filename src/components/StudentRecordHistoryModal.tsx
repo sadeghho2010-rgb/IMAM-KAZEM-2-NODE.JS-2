@@ -171,10 +171,10 @@ export default function StudentRecordHistoryModal({
   // Attendance stats
   const attendanceStats = useMemo(() => {
     const total = studentAttendanceList.length;
-    const present = studentAttendanceList.filter(s => s.item.status === 'present').length;
-    const absent = studentAttendanceList.filter(s => s.item.status === 'absent').length;
-    const late = studentAttendanceList.filter(s => s.item.status === 'late').length;
-    const excused = studentAttendanceList.filter(s => s.item.status === 'excused').length;
+    const present = studentAttendanceList.filter(s => s.item.isTablighLeave === true || s.item.status === 'present').length;
+    const absent = studentAttendanceList.filter(s => s.item.isTablighLeave !== true && s.item.status === 'absent').length;
+    const late = studentAttendanceList.filter(s => s.item.isTablighLeave !== true && s.item.status === 'late').length;
+    const excused = studentAttendanceList.filter(s => s.item.isTablighLeave !== true && s.item.status === 'excused').length;
     const rate = total > 0 ? Math.round(((present + excused + (late * 0.5)) / total) * 100) : 100;
     return { total, present, absent, late, excused, rate };
   }, [studentAttendanceList]);

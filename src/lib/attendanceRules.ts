@@ -56,15 +56,27 @@ export interface ClassifiedAttendanceResult {
   lateConvertedToAbsence: boolean;
   /** دقیقه تاخیر مؤثر (فقط برای تاخیرهای معتبر) */
   countedLateMinutes: number;
+  /** آیا مرخصی تبلیغی است (غیبت نمایش داده می‌شود ولی در آمار حضور محاسبه می‌شود) */
+  isTablighLeave?: boolean;
 }
 
 /**
  * ارزیابی وضعیت مؤثر یک رکورد حضور و غیاب بر اساس ضوابط تنظیم‌شده توسط مسئول آموزش
  */
 export function classifyAttendanceRecord(
-  item: Pick<StudentAttendanceDetail, 'status' | 'isExcused' | 'lateMinutes'>,
+  item: Pick<StudentAttendanceDetail, 'status' | 'isExcused' | 'lateMinutes' | 'isTablighLeave'>,
   rules: ResolvedAttendanceRules
 ): ClassifiedAttendanceResult {
+  if (item?.isTablighLeave === true) {
+    return {
+      effectiveStatus: 'present',
+      ignoredLate: false,
+      lateConvertedToAbsence: false,
+      countedLateMinutes: 0,
+      isTablighLeave: true
+    };
+  }
+
   const rawStatus = item?.status;
 
   if (rawStatus === 'present') {

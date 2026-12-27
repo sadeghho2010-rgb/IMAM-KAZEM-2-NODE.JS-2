@@ -102,20 +102,24 @@ export type StudentAttendanceItem = StudentAttendanceDetail;
 
 interface AttendanceAndStatsProps {
   initialStudentId?: string;
+  initialSubTab?: 'record' | 'report' | 'class_status' | 'representatives_list' | 'leave_requests';
 }
 
-export default function AttendanceAndStats({ initialStudentId }: AttendanceAndStatsProps = {}) {
+export default function AttendanceAndStats({ initialStudentId, initialSubTab }: AttendanceAndStatsProps = {}) {
   const { currentUser } = useAuth();
   const isAdminMobile = useIsAdminMobile();
 
   const [activeTab, setActiveTab] = useState<'record' | 'report' | 'class_status' | 'representatives_list' | 'leave_requests'>(() => {
+    if (initialSubTab === 'report') {
+      return 'report';
+    }
     if (currentUser?.role === 'class_representative' || currentUser?.roleTitle?.includes('نماینده') || (currentUser as any)?.managedClassId) {
       return 'record';
     }
     if (currentUser?.level === 3 || currentUser?.role === 'student') {
       return 'report';
     }
-    return 'class_status';
+    return initialSubTab || 'class_status';
   });
 
   // Leave Requests state for Attendance tab
@@ -781,8 +785,38 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
   // Enforce default tab access once on user role resolution
   const hasEnforcedInitialTabRef = React.useRef(false);
   const hasScrolledToInitialStudentRef = React.useRef(false);
+  const lastAppliedReportStudentIdRef = React.useRef<string>('');
+
+  useEffect(() => {
+    if (!initialSubTab) return;
+    if (initialSubTab === 'report') {
+      setActiveTab('report');
+      hasEnforcedInitialTabRef.current = true;
+    } else if (!isOrdinaryStudent && !(isRepresentative && initialSubTab === 'class_status')) {
+      setActiveTab(initialSubTab);
+      hasEnforcedInitialTabRef.current = true;
+    }
+  }, [initialSubTab, isOrdinaryStudent, isRepresentative]);
+
+  useEffect(() => {
+    if (initialSubTab !== 'report' || !initialStudentId || students.length === 0) return;
+    if (lastAppliedReportStudentIdRef.current === String(initialStudentId)) return;
+    const targetStudent = students.find(s => String(s.id) === String(initialStudentId));
+    if (targetStudent) {
+      lastAppliedReportStudentIdRef.current = String(initialStudentId);
+      setActiveTab('report');
+      setReportShowAllStudents(true);
+      setReportGradeFilter('all');
+      setReportSearchQuery(targetStudent.name || '');
+    }
+  }, [initialSubTab, initialStudentId, students]);
+
   useEffect(() => {
     if (hasEnforcedInitialTabRef.current) return;
+    if (initialSubTab === 'report') {
+      hasEnforcedInitialTabRef.current = true;
+      return;
+    }
     if (isRepresentative) {
       if (activeTab === 'class_status') {
         setActiveTab('record');
@@ -794,7 +828,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         hasEnforcedInitialTabRef.current = true;
       }
     }
-  }, [isOrdinaryStudent, isRepresentative]);
+  }, [isOrdinaryStudent, isRepresentative, initialSubTab]);
 
   // Continuously ensure ordinary students cannot stay on record tab
   useEffect(() => {
@@ -1258,21 +1292,48 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
       const recordId = `${currentProgram.id}_${cleanDate}`;
       const nowIso = new Date().toISOString();
 
-      const studentItems: StudentAttendanceDetail[] = enrolledStudents.map(s => ({
-        studentId: s.id,
-        studentName: s.name,
-        nationalId: s.nationalId || '',
-        status: studentsAttendance[s.id] || 'unspecified',
-        note: studentNotes[s.id] || '',
-        lateMinutes: studentsAttendance[s.id] === 'late' ? (studentLateMinutes[s.id] || undefined) : undefined,
-        isExcused: studentExcused[s.id]?.isExcused || false,
-        excuseReason: studentExcused[s.id]?.reason || '',
-        hasEducationalWarning: studentWarnings[s.id] || false,
-        warningRegisteredBy: studentWarnings[s.id] ? (currentUser?.fullName || currentUser?.name || currentUser?.username) : undefined,
-        warningRegisteredAt: studentWarnings[s.id] ? nowIso : undefined,
-        recordedAt: nowIso,
-        updatedAt: nowIso
-      }));
+      const existingSessionForSave = getConsolidatedSessionLog(attendanceRecords || [], currentProgram.id, normDate, currentProgram.title);
+      const tablighStudentKeys = new Set<string>();
+      (leaveRequestsList || []).forEach(req => {
+        if (!req?.isLeaveRequest || !req?.leaveDetails?.selectedClasses) return;
+        const matched = req.leaveDetails.selectedClasses.some(cls =>
+          cls.status === 'tabligh' &&
+          String(cls.programId) === String(currentProgram.id) &&
+          toEnglishDigits(normalizeShamsiDateStr(cls.dateShamsi || '')).replace(/[\/\-]/g, '') === targetCleanDigits
+        );
+        if (matched) {
+          if (req.studentId) tablighStudentKeys.add(String(req.studentId).trim());
+          if (req.nationalCode) tablighStudentKeys.add(toEnglishDigits(String(req.nationalCode)).trim());
+        }
+      });
+
+      const studentItems: StudentAttendanceDetail[] = enrolledStudents.map(s => {
+        const prevEntry = existingSessionForSave?.students?.find(es =>
+          String(es.studentId) === String(s.id) ||
+          (s.nationalId && es.nationalId && String(es.nationalId) === String(s.nationalId))
+        );
+        const isTabligh =
+          prevEntry?.isTablighLeave === true ||
+          tablighStudentKeys.has(String(s.id).trim()) ||
+          (s.nationalId ? tablighStudentKeys.has(toEnglishDigits(String(s.nationalId)).trim()) : false);
+
+        return {
+          studentId: s.id,
+          studentName: s.name,
+          nationalId: s.nationalId || '',
+          status: studentsAttendance[s.id] || 'unspecified',
+          note: studentNotes[s.id] || (isTabligh ? 'مرخصی تبلیغی (در آمار و غیبت‌ها حضور محاسبه می‌شود)' : ''),
+          lateMinutes: studentsAttendance[s.id] === 'late' ? (studentLateMinutes[s.id] || undefined) : undefined,
+          isExcused: isTabligh ? false : (studentExcused[s.id]?.isExcused || false),
+          excuseReason: isTabligh ? 'مرخصی تبلیغی (در آمار حضور محسوب می‌شود)' : (studentExcused[s.id]?.reason || ''),
+          isTablighLeave: isTabligh ? true : undefined,
+          hasEducationalWarning: studentWarnings[s.id] || false,
+          warningRegisteredBy: studentWarnings[s.id] ? (currentUser?.fullName || currentUser?.name || currentUser?.username) : undefined,
+          warningRegisteredAt: studentWarnings[s.id] ? nowIso : undefined,
+          recordedAt: nowIso,
+          updatedAt: nowIso
+        };
+      });
 
       const newRecord: AttendanceSessionLog = {
         id: recordId,
@@ -1841,7 +1902,13 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
       }
 
       if (reportGradeFilter !== 'all' && s.grade !== reportGradeFilter) return;
-      if (reportSearchQuery && !s.name?.toLowerCase().includes(reportSearchQuery.toLowerCase()) && !s.nationalId?.includes(reportSearchQuery)) return;
+      if (reportSearchQuery) {
+        const rq = reportSearchQuery.toLowerCase();
+        const rawMatch = s.name?.toLowerCase().includes(rq);
+        const formattedMatch = formatStudentDisplayName(s).toLowerCase().includes(rq);
+        const natMatch = s.nationalId?.includes(reportSearchQuery);
+        if (!rawMatch && !formattedMatch && !natMatch) return;
+      }
 
       studentMap[s.id] = {
         student: s,
@@ -1914,6 +1981,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
               isHoliday: isCalendarHoliday,
               note: isCalendarHoliday ? 'تعطیلی تقویم آموزشی' : stItem.note,
               excuseReason: stItem.excuseReason,
+              isTablighLeave: isCalendarHoliday ? false : stItem.isTablighLeave === true,
               hasWarning: isCalendarHoliday ? false : stItem.hasEducationalWarning,
               recordedMethod: stItem.recordedMethod || (rec as any).attendanceType || 'representative'
             } as any);
@@ -2386,6 +2454,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         courseAbsenceMap[title] = { title, teacher: prog?.teacher, absent: 0, excused: 0 };
       }
       (rec.students || []).forEach(st => {
+        if (st.isTablighLeave === true) return;
         if (st.status === 'absent') courseAbsenceMap[title].absent++;
         else if (st.status === 'excused') courseAbsenceMap[title].excused++;
       });
@@ -2514,9 +2583,9 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
           return h;
         });
 
-        const newAbsent = newHistory.filter((h: any) => h.status === 'absent').length;
-        const newExcused = newHistory.filter((h: any) => h.status === 'excused').length;
-        const newLate = newHistory.filter((h: any) => h.status === 'late').length;
+        const newAbsent = newHistory.filter((h: any) => !h.isTablighLeave && h.status === 'absent').length;
+        const newExcused = newHistory.filter((h: any) => !h.isTablighLeave && h.status === 'excused').length;
+        const newLate = newHistory.filter((h: any) => !h.isTablighLeave && h.status === 'late').length;
 
         return {
           ...prev,
@@ -6670,6 +6739,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                               className={cn(
                                 "p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2",
                                 cls.status === 'approved' ? "bg-emerald-50 border-emerald-300 text-emerald-950" :
+                                cls.status === 'tabligh' ? "bg-violet-50 border-violet-300 text-violet-950" :
                                 cls.status === 'rejected' ? "bg-rose-50 border-rose-300 text-rose-950" :
                                 "bg-slate-50 border-slate-200 text-slate-800"
                               )}
@@ -6681,10 +6751,11 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                               <span className={cn(
                                 "text-[10px] font-black px-2 py-0.5 rounded shrink-0",
                                 cls.status === 'approved' ? "bg-emerald-200 text-emerald-900" :
+                                cls.status === 'tabligh' ? "bg-violet-200 text-violet-900" :
                                 cls.status === 'rejected' ? "bg-rose-200 text-rose-900" :
                                 "bg-amber-100 text-amber-900"
                               )}>
-                                {cls.status === 'approved' ? '🟢 قبول (موجه)' : cls.status === 'rejected' ? '🔴 رد (غیرموجه)' : '🟡 در انتظار بررسی'}
+                                {cls.status === 'approved' ? '🟢 قبول (موجه)' : cls.status === 'tabligh' ? '🟣 مرخصی تبلیغی (حضور)' : cls.status === 'rejected' ? '🔴 رد (غیرموجه)' : '🟡 در انتظار بررسی'}
                               </span>
                             </div>
                           ))}
@@ -7137,13 +7208,21 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                             ) : h.status === 'present' ? (
                               <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10.5px] font-bold rounded-lg border border-emerald-300">حاضر</span>
                             ) : h.status === 'absent' ? (
-                              <span className="px-2.5 py-0.5 bg-rose-100 text-rose-800 text-[10.5px] font-black rounded-lg border border-rose-300">غایب</span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="px-2.5 py-0.5 bg-rose-100 text-rose-800 text-[10.5px] font-black rounded-lg border border-rose-300">غایب</span>
+                                {h.isTablighLeave && (
+                                  <span className="px-2 py-0.5 bg-violet-100 text-violet-800 text-[10px] font-black rounded-lg border border-violet-300">مرخصی تبلیغی (حضور)</span>
+                                )}
+                              </div>
                             ) : h.status === 'excused' ? (
                               <span className="px-2.5 py-0.5 bg-indigo-100 text-indigo-800 text-[10.5px] font-bold rounded-lg border border-indigo-300">موجه</span>
                             ) : h.status === 'late' ? (
                               <span className="px-2.5 py-0.5 bg-amber-100 text-amber-800 text-[10.5px] font-bold rounded-lg border border-amber-300">تاخیر</span>
                             ) : (
                               <span className="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-[10.5px] font-bold rounded-lg border border-slate-200">نامشخص</span>
+                            )}
+                            {h.isTablighLeave && h.status !== 'absent' && (
+                              <span className="px-2 py-0.5 bg-violet-100 text-violet-800 text-[10px] font-black rounded-lg border border-violet-300">مرخصی تبلیغی (حضور)</span>
                             )}
 
                             {!isEditing && (

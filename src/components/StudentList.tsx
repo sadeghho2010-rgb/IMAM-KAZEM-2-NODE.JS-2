@@ -397,9 +397,19 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
   const [deletingAll, setDeletingAll] = useState(false);
   const [hideInactive, setHideInactive] = useState<boolean>(false);
-  const [visibleColumns, setVisibleColumns] = useState<string[]>([
-    'index', 'grade', 'name', 'nationalId', 'isActive', 'deactivationReason', 'userStatus', 'actions'
-  ]);
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(() =>
+    onlyActive
+      ? ['index', 'grade', 'name', 'nationalId', 'phoneNumber', 'userStatus', 'actions']
+      : ['index', 'grade', 'name', 'nationalId', 'isActive', 'deactivationReason', 'userStatus', 'actions']
+  );
+
+  useEffect(() => {
+    setVisibleColumns(
+      onlyActive
+        ? ['index', 'grade', 'name', 'nationalId', 'phoneNumber', 'userStatus', 'actions']
+        : ['index', 'grade', 'name', 'nationalId', 'isActive', 'deactivationReason', 'userStatus', 'actions']
+    );
+  }, [onlyActive]);
 
   // Duplicate Students Management
   const [showDuplicateModal, setShowDuplicateModal] = useState<boolean>(false);
