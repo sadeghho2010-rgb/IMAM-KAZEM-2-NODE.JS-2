@@ -71,6 +71,12 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
   const [saveErrorMsg, setSaveErrorMsg] = useState('');
+  const [unspecifiedWarning, setUnspecifiedWarning] = useState<{
+    count: number;
+    names: string[];
+    programTitle: string;
+    date: string;
+  } | null>(null);
   const [academicHolidays, setAcademicHolidays] = useState<AcademicHolidayItem[]>([]);
   const loadedLogKeyRef = React.useRef<string>('');
 
@@ -385,6 +391,7 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
       return;
     }
     loadedLogKeyRef.current = sessionKey;
+    setUnspecifiedWarning(null);
 
     const existing = getConsolidatedSessionLog(attendanceLogs, currentProgram.id, selectedDate, currentProgram.title);
 
@@ -595,6 +602,24 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
         subtitle: 'اطلاعات جلسه در سرور ذخیره و در آمار حضور و غیاب ثبت گردید.'
       });
       setTimeout(() => setSaveSuccessMsg(''), 4500);
+
+      // Non-blocking warning if representative recorded some students but left others unspecified
+      if (!isCancelled) {
+        const unspecifiedList = studentsDetailList.filter(s => s.status === 'unspecified');
+        const specifiedCount = studentsDetailList.length - unspecifiedList.length;
+        if (specifiedCount > 0 && unspecifiedList.length > 0) {
+          setUnspecifiedWarning({
+            count: unspecifiedList.length,
+            names: unspecifiedList.map(s => String(s.studentName || 'طلبه').trim()).filter(Boolean),
+            programTitle: currentProgram.title,
+            date: selectedDate
+          });
+        } else {
+          setUnspecifiedWarning(null);
+        }
+      } else {
+        setUnspecifiedWarning(null);
+      }
 
       window.dispatchEvent(new CustomEvent('app_data_change', { detail: { collection: 'attendance', id: logId } }));
       window.dispatchEvent(new CustomEvent('attendance_updated', { detail: { logId, programId: currentProgram.id, date: selectedDate } }));
@@ -1100,6 +1125,58 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
           </>
         )}
       </div>
+
+      {/* Non-blocking Red Warning Modal for Unspecified Students */}
+      {unspecifiedWarning && (
+        <div
+          className="fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="unspecified-attendance-warning-title"
+        >
+          <div className="w-full max-w-md bg-white rounded-3xl border-2 border-rose-400 shadow-2xl overflow-hidden text-right font-vazir">
+            <div className="bg-rose-600 text-white p-4 sm:p-5 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                <AlertTriangle size={22} className="text-white" />
+              </div>
+              <div>
+                <h3 id="unspecified-attendance-warning-title" className="text-sm sm:text-base font-black">
+                  هشدار: وضعیت {unspecifiedWarning.count} طلبه مشخص نشده است
+                </h3>
+                <p className="text-[11px] text-rose-100 mt-0.5">
+                  کلاس «{unspecifiedWarning.programTitle}» • تاریخ {unspecifiedWarning.date}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3.5">
+              <p className="text-xs text-slate-700 leading-relaxed font-medium">
+                اطلاعات واردشده شما <strong className="text-emerald-700 font-black">با موفقیت ذخیره شد</strong>، اما برای <strong className="text-rose-700 font-black">{unspecifiedWarning.count} نفر</strong> از طلاب هیچ وضعیتی (حاضر، غایب یا تاخیر) ثبت نکرده‌اید و وضعیت آن‌ها برای مسئول آموزش <strong className="text-rose-700 font-black">«نامشخص»</strong> باقی می‌ماند.
+              </p>
+
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl space-y-1.5">
+                <span className="text-[11px] font-black text-rose-900 block">
+                  اسامی طلاب بدون وضعیت:
+                </span>
+                <p className="text-xs text-rose-800 leading-relaxed font-bold">
+                  {unspecifiedWarning.names.slice(0, 10).join(' ، ')}
+                  {unspecifiedWarning.names.length > 10 && (
+                    <span className="text-rose-600 font-black"> و {unspecifiedWarning.names.length - 10} نفر دیگر</span>
+                  )}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setUnspecifiedWarning(null)}
+                className="w-full min-h-[44px] px-4 py-2.5 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-xs sm:text-sm font-black rounded-2xl transition-all cursor-pointer shadow-md shadow-rose-600/20"
+              >
+                متوجه شدم
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

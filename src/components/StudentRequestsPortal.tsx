@@ -23,7 +23,7 @@ import {
   formatShamsiDate,
   parseShamsiDate
 } from '../lib/jalali';
-import { isSameGrade, normalizeGrade } from '../lib/utils';
+import { isSameGrade, normalizeGrade, getProgramDays, normalizeWeekday } from '../lib/utils';
 import { 
   Inbox, 
   PlusCircle, 
@@ -170,6 +170,9 @@ export default function StudentRequestsPortal() {
   const [weekOffset, setWeekOffset] = useState<number>(0); // 0 = current week, -7 = last week, +7 = next week
   const [leaveAbsenceReason, setLeaveAbsenceReason] = useState('');
   const [selectedClassesForLeave, setSelectedClassesForLeave] = useState<LeaveRequestedClass[]>([]);
+  const [enrolledLeaveClasses, setEnrolledLeaveClasses] = useState<Program[]>([]);
+  const [isLoadingLeaveClasses, setIsLoadingLeaveClasses] = useState(false);
+  const [leaveClassesError, setLeaveClassesError] = useState('');
 
   // Officer Review / Leave Approval State
   const [replyStatus, setReplyStatus] = useState<StudentRequestStatus>('in_progress');
@@ -294,6 +297,46 @@ export default function StudentRequestsPortal() {
     window.dispatchEvent(new CustomEvent('app_data_change'));
   };
 
+  // Authoritatively fetch ONLY active classes the logged-in student is enrolled in for leave requests
+  const loadStudentLeaveClasses = async () => {
+    if (!isStudentUser) return;
+    setIsLoadingLeaveClasses(true);
+    setLeaveClassesError('');
+    try {
+      const token = localDb.getAuthToken();
+      const headers: Record<string, string> = {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`/api/data/my-leave-classes?_t=${Date.now()}`, {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+        credentials: 'include',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        setEnrolledLeaveClasses([]);
+        setLeaveClassesError(json?.message || 'خطا در دریافت لیست کلاس‌های ثبت‌نام‌شده شما.');
+        return;
+      }
+      setEnrolledLeaveClasses(Array.isArray(json.classes) ? (json.classes as Program[]) : []);
+    } catch (err) {
+      console.warn('Error loading authoritative enrolled leave classes:', err);
+      setEnrolledLeaveClasses([]);
+      setLeaveClassesError('خطا در برقراری ارتباط با سرور برای دریافت کلاس‌های شما.');
+    } finally {
+      setIsLoadingLeaveClasses(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isStudentUser && showLeaveRequestModal) {
+      loadStudentLeaveClasses();
+    }
+  }, [isStudentUser, showLeaveRequestModal]);
+
   // Determine which unit this logged-in officer belongs to
   const currentOfficerUnit: RequestTargetUnit = isEduOfficer 
     ? 'education' 
@@ -335,8 +378,12 @@ export default function StudentRequestsPortal() {
     };
   }, [weekOffset]);
 
-  // Student's enrolled programs for leave requests
+  // Student's enrolled programs for leave requests (strictly server-verified for students; no grade or all-programs fallback)
   const studentPrograms = useMemo(() => {
+    if (isStudentUser) {
+      return enrolledLeaveClasses;
+    }
+
     const studentGrade = (currentUser?.gradeLabel || 'پایه ۷').trim();
     const sId = String(currentUser?.studentId || currentUser?.linkedStudentId || currentUser?.id || '').trim();
 
@@ -348,8 +395,18 @@ export default function StudentRequestsPortal() {
     });
 
     if (filtered.length > 0) return filtered;
-    return programs; // Fallback: return all programs so the schedule grid is never empty
-  }, [programs, currentUser]);
+    return programs;
+  }, [isStudentUser, enrolledLeaveClasses, programs, currentUser]);
+
+  // Keep selected leave classes strictly within the student's currently enrolled classes
+  useEffect(() => {
+    if (!isStudentUser) return;
+    const allowedIds = new Set(enrolledLeaveClasses.map(p => String(p.id)));
+    setSelectedClassesForLeave(prev => {
+      const next = prev.filter(c => allowedIds.has(String(c.programId)));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [isStudentUser, enrolledLeaveClasses]);
 
   // Toggle Officer Response State (مسئول آموزش، مالی، فرهنگی)
   const handleToggleOfficerStatus = async (unitToToggle: RequestTargetUnit, newStatus: boolean, note?: string) => {
@@ -540,6 +597,15 @@ export default function StudentRequestsPortal() {
       return;
     }
 
+    if (isStudentUser) {
+      const allowedIds = new Set(studentPrograms.map(p => String(p.id)));
+      const hasInvalid = selectedClassesForLeave.some(c => !allowedIds.has(String(c.programId)));
+      if (hasInvalid) {
+        alert('شما فقط می‌توانید برای کلاس‌هایی که در آن‌ها حضور و ثبت‌نام دارید درخواست مرخصی ثبت کنید.');
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     const newReqId = 'req_leave_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
     
@@ -586,10 +652,14 @@ export default function StudentRequestsPortal() {
 
     try {
       const strictRes = await localDb.setDocStrict('student_requests', newRecord, 20000);
-      const savedRecord: StudentRequest = strictRes.success && strictRes.item ? strictRes.item : newRecord;
       if (!strictRes.success) {
+        if (strictRes.status && strictRes.status >= 400 && strictRes.status < 500) {
+          alert(strictRes.message || 'ثبت درخواست مرخصی توسط سرور رد شد.');
+          return;
+        }
         await localDb.saveDoc('student_requests', newReqId, newRecord);
       }
+      const savedRecord: StudentRequest = strictRes.success && strictRes.item ? strictRes.item : newRecord;
       setRequests(prev => [savedRecord, ...prev.filter(r => r.id !== savedRecord.id)]);
       setShowLeaveRequestModal(false);
       setLeaveAbsenceReason('');
@@ -2629,16 +2699,38 @@ export default function StudentRequestsPortal() {
               {/* Weekly Classes Selection Grid */}
               <div className="space-y-3">
                 <span className="text-xs font-bold text-slate-800 block">
-                  کلاس‌های دایر در این هفته (با کلیک بر روی هر کلاس، آن را برای غیبت/مرخصی علامت بزنید):
+                  کلاس‌های ثبت‌نام‌شده شما در این هفته (با کلیک بر روی هر کلاس، آن را برای غیبت/مرخصی علامت بزنید):
                 </span>
 
+                {isStudentUser && isLoadingLeaveClasses ? (
+                  <div className="p-8 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col items-center justify-center gap-2 text-slate-600 text-xs font-bold">
+                    <Loader2 size={22} className="animate-spin text-amber-600" />
+                    <span>در حال دریافت لیست کلاس‌های ثبت‌نام‌شده شما...</span>
+                  </div>
+                ) : isStudentUser && leaveClassesError ? (
+                  <div className="p-5 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 flex items-center justify-between gap-3">
+                    <span className="font-bold">{leaveClassesError}</span>
+                    <button
+                      type="button"
+                      onClick={loadStudentLeaveClasses}
+                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold shrink-0 cursor-pointer flex items-center gap-1"
+                    >
+                      <RefreshCw size={13} />
+                      <span>تلاش مجدد</span>
+                    </button>
+                  </div>
+                ) : isStudentUser && studentPrograms.length === 0 ? (
+                  <div className="p-6 bg-amber-50/70 border border-amber-200 rounded-2xl text-center text-xs text-amber-900 font-bold">
+                    در حال حاضر کلاس فعالی که در آن ثبت‌نام شده باشید یافت نشد.
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {activeWeekInfo.weekDays.map((dayItem) => {
-                    // Filter student's programs running on this weekday
+                    // Filter strictly enrolled programs running on this weekday (handling ZWNJ/day ranges)
+                    const targetNormDay = normalizeWeekday(dayItem.dayOfWeek);
                     const dayProgs = studentPrograms.filter(p => {
-                      if (Array.isArray(p.days)) return p.days.includes(dayItem.dayOfWeek);
-                      if (p.day) return p.day.includes(dayItem.dayOfWeek);
-                      return true; // fallback
+                      const pDays = getProgramDays(p);
+                      return pDays.some(pd => normalizeWeekday(pd) === targetNormDay);
                     });
 
                     return (
@@ -2709,6 +2801,7 @@ export default function StudentRequestsPortal() {
                     );
                   })}
                 </div>
+                )}
               </div>
 
               {/* Selected Count Summary */}

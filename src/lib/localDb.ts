@@ -1832,7 +1832,7 @@ class LocalDatabase {
     collectionName: CollectionName,
     data: any,
     timeoutMs = 20000
-  ): Promise<{ success: boolean; item?: any; message?: string; timedOut?: boolean }> {
+  ): Promise<{ success: boolean; item?: any; message?: string; timedOut?: boolean; status?: number }> {
     const resolvedCol = this.resolveCollection(collectionName as string);
     const db = await this.getDb();
     const nowIso = new Date().toISOString();
@@ -1928,7 +1928,7 @@ class LocalDatabase {
       const errJson = await apiRes.json().catch(() => ({}));
       const errMsg = errJson.message || `خطای سرور (کد ${apiRes.status})`;
       console.error(`[STORAGE_FAILURE] setDocStrict failed for "${resolvedCol}" id "${id}":`, errMsg);
-      return { success: false, message: errMsg, timedOut: false };
+      return { success: false, message: errMsg, timedOut: false, status: apiRes.status };
     } catch (err: any) {
       clearTimeout(timeoutId);
       const isAbort = didTimeout || err?.name === 'AbortError';

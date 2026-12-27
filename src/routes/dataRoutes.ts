@@ -13,7 +13,8 @@ import {
   canUserReadDoc,
   isStudentLevelUser,
   isClassRepresentativeUser,
-  resolveAuthoritativeStudentIdentity
+  resolveAuthoritativeStudentIdentity,
+  fetchRawCollectionData
 } from '../lib/serverDataApi';
 import { verifyAccessToken, logServerAudit, fetchAllUsersFromStorage, fetchUserByUsername } from '../lib/serverAuth';
 import { MysqlRepository } from '../lib/databaseAbstraction';
@@ -150,6 +151,115 @@ const STUDENT_SELF_ONLY_COLLECTIONS = new Set([
   'announcement_dismissals'
 ]);
 
+const DROPPED_ENROLLMENT_STATUSES = new Set([
+  'deleted',
+  'removed',
+  'dropped',
+  'cancelled',
+  'unenrolled',
+  'inactive'
+]);
+
+function isActiveProgramForLeave(p: any): boolean {
+  if (!p || typeof p !== 'object' || !p.id) return false;
+  if (
+    p.status === 'deleted' ||
+    p.status === 'inactive' ||
+    p.isDeleted === true ||
+    p.isDeleted === 'true' ||
+    p.isActive === false ||
+    p.isActive === 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parseProgramStudentIdsList(raw: any): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x || '').trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((x) => String(x || '').trim()).filter(Boolean);
+      }
+    } catch (err) {
+      logger.warn('[dataRoutes] Failed parsing program.studentIds JSON:', err);
+    }
+  }
+  return [];
+}
+
+async function getStudentAuthoritativeLeavePrograms(studentCandidates: string[]): Promise<any[]> {
+  const candidateSet = new Set(
+    (studentCandidates || []).map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+  );
+  if (candidateSet.size === 0) return [];
+
+  const [rawPrograms, rawEnrollments, rawCourseEnrollments] = await Promise.all([
+    fetchRawCollectionData('programs'),
+    fetchRawCollectionData('enrollments'),
+    fetchRawCollectionData('course_enrollments'),
+  ]);
+
+  const allEnrollments = [...(rawEnrollments || []), ...(rawCourseEnrollments || [])];
+  const enrollmentsByProgram = new Map<string, any[]>();
+  for (const enr of allEnrollments) {
+    if (!enr) continue;
+    const pid = String(enr.programId || enr.program_id || enr.courseId || '').trim();
+    if (!pid) continue;
+    const list = enrollmentsByProgram.get(pid);
+    if (list) list.push(enr);
+    else enrollmentsByProgram.set(pid, [enr]);
+  }
+
+  const matched: any[] = [];
+  for (const prog of rawPrograms || []) {
+    if (!isActiveProgramForLeave(prog)) continue;
+    const pid = String(prog.id).trim();
+    const progEnrolls = enrollmentsByProgram.get(pid) || [];
+
+    const studentEnrollRecords = progEnrolls.filter((enr) => {
+      const eSid = String(enr.studentId || enr.student_id || '').trim().toLowerCase();
+      return eSid && candidateSet.has(eSid);
+    });
+
+    const hasActiveEnroll = studentEnrollRecords.some((enr) => {
+      const st = String(enr.status || '').trim().toLowerCase();
+      return enr.isDeleted !== true && enr.isDeleted !== 'true' && !DROPPED_ENROLLMENT_STATUSES.has(st);
+    });
+
+    // If explicit enrollment records exist for this student and none are active, treat as dropped
+    if (studentEnrollRecords.length > 0 && !hasActiveEnroll) {
+      continue;
+    }
+
+    const rosterIds = parseProgramStudentIdsList(prog.studentIds).map((id) => id.toLowerCase());
+    const inProgramRoster = rosterIds.some((id) => candidateSet.has(id));
+
+    if (hasActiveEnroll || inProgramRoster) {
+      matched.push({
+        id: String(prog.id),
+        title: String(prog.title || '').trim(),
+        teacher: String(prog.teacher || '').trim(),
+        time: String(prog.time || '').trim(),
+        startTime: prog.startTime ? String(prog.startTime) : undefined,
+        endTime: prog.endTime ? String(prog.endTime) : undefined,
+        day: prog.day ? String(prog.day) : undefined,
+        days: Array.isArray(prog.days) ? prog.days.map((d: any) => String(d)) : undefined,
+        type: prog.type ? String(prog.type) : undefined,
+        grade: prog.grade ? String(prog.grade) : undefined,
+        subjectCategory: prog.subjectCategory ? String(prog.subjectCategory) : undefined,
+        room: prog.room ? String(prog.room) : undefined,
+      });
+    }
+  }
+
+  return matched.sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'fa'));
+}
+
 async function enforceStudentMutationSecurity(
   collection: string,
   rawData: any,
@@ -284,6 +394,101 @@ async function enforceStudentMutationSecurity(
       delete sanitized.repliedByName;
       delete sanitized.repliedAt;
       delete sanitized.rejectionReason;
+
+      // Strictly enforce that students may only submit leave requests for active classes they are enrolled in
+      const isLeaveReq =
+        sanitized.isLeaveRequest === true ||
+        String(sanitized.category || '').trim() === 'درخواست مرخصی' ||
+        Boolean(sanitized.leaveDetails);
+      if (isLeaveReq) {
+        const leaveDetails = sanitized.leaveDetails && typeof sanitized.leaveDetails === 'object'
+          ? sanitized.leaveDetails
+          : null;
+        const requestedClasses = Array.isArray(leaveDetails?.selectedClasses)
+          ? leaveDetails.selectedClasses
+          : [];
+        if (!leaveDetails || requestedClasses.length === 0) {
+          return {
+            allowed: false,
+            status: 400,
+            reason: 'لطفاً حداقل یک کلاس معتبر که در آن حضور دارید را برای ثبت مرخصی انتخاب نمایید.'
+          };
+        }
+
+        const absenceReason = String(leaveDetails.absenceReason || '').trim();
+        if (!absenceReason) {
+          return {
+            allowed: false,
+            status: 400,
+            reason: 'لطفاً علت غیبت را برای ثبت درخواست مرخصی وارد نمایید.'
+          };
+        }
+
+        const enrolledPrograms = await getStudentAuthoritativeLeavePrograms(identity.candidates);
+        const enrolledMap = new Map<string, any>();
+        for (const p of enrolledPrograms) {
+          enrolledMap.set(String(p.id), p);
+        }
+
+        const seenKeys = new Set<string>();
+        const sanitizedClasses: any[] = [];
+        for (const rawCls of requestedClasses) {
+          const pid = String(rawCls?.programId || '').trim();
+          const dateShamsi = String(rawCls?.dateShamsi || '').trim().slice(0, 20);
+          const dayOfWeek = String(rawCls?.dayOfWeek || '').trim().slice(0, 20);
+          if (!pid || !enrolledMap.has(pid)) {
+            return {
+              allowed: false,
+              status: 403,
+              reason: 'شما فقط مجاز به ثبت درخواست مرخصی برای کلاس‌هایی هستید که در آن‌ها حضور و ثبت‌نام دارید.'
+            };
+          }
+          if (!dateShamsi) {
+            return {
+              allowed: false,
+              status: 400,
+              reason: 'تاریخ جلسه انتخاب‌شده نامعتبر است.'
+            };
+          }
+          const key = `${pid}::${dateShamsi}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+
+          const prog = enrolledMap.get(pid);
+          sanitizedClasses.push({
+            programId: String(prog.id),
+            programTitle: String(prog.title || '').trim(),
+            dateShamsi,
+            dayOfWeek,
+            time: String(prog.time || (prog.startTime ? `${prog.startTime} - ${prog.endTime || ''}` : '')).trim(),
+            teacherName: String(prog.teacher || '').trim(),
+            status: 'pending'
+          });
+        }
+
+        if (sanitizedClasses.length === 0) {
+          return {
+            allowed: false,
+            status: 400,
+            reason: 'حداقل یک جلسه معتبر برای ثبت مرخصی لازم است.'
+          };
+        }
+
+        sanitized.isLeaveRequest = true;
+        sanitized.category = 'درخواست مرخصی';
+        sanitized.unit = 'education';
+        sanitized.leaveDetails = {
+          weekStartShamsi: String(leaveDetails.weekStartShamsi || '').trim().slice(0, 20),
+          weekEndShamsi: String(leaveDetails.weekEndShamsi || '').trim().slice(0, 20),
+          absenceReason: absenceReason.slice(0, 2000),
+          selectedClasses: sanitizedClasses
+        };
+        const classSummaryText = sanitizedClasses
+          .map((c) => `- ${c.dayOfWeek} ${c.dateShamsi}: ${c.programTitle} (${c.teacherName || 'استاد'})`)
+          .join('\n');
+        sanitized.title = `درخواست مرخصی (${sanitizedClasses.length} جلسه کلاس)`;
+        sanitized.description = `علت غیبت: ${absenceReason.slice(0, 2000)}\n\nکلاس‌های انتخابی جهت مرخصی:\n${classSummaryText}`;
+      }
     } else {
       // Preserve officer-controlled resolution fields; allow student follow-up messages / isReadByStudent
       sanitized.officialReply = existingDoc.officialReply;
@@ -294,8 +499,11 @@ async function enforceStudentMutationSecurity(
       sanitized.isTerminated = existingDoc.isTerminated;
       sanitized.terminatedAt = existingDoc.terminatedAt;
       sanitized.terminatedBy = existingDoc.terminatedBy;
+      sanitized.isLeaveRequest = existingDoc.isLeaveRequest;
       if (existingDoc.leaveDetails) {
         sanitized.leaveDetails = existingDoc.leaveDetails;
+      } else {
+        delete sanitized.leaveDetails;
       }
       if (sanitized.status === 'resolved' || sanitized.status === 'rejected') {
         sanitized.status = existingDoc.status || 'pending';
@@ -432,6 +640,43 @@ router.get('/data/student-portal-init', async (req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message: 'خطا در بارگذاری اطلاعات پنل طلبه'
+    });
+  }
+});
+
+// GET /api/data/my-leave-classes - Authoritative active classes the authenticated student is enrolled in
+router.get('/data/my-leave-classes', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
+  const token = extractToken(req);
+  if (!token) {
+    return res.status(401).json({ success: false, message: 'احراز هویت الزامی است.' });
+  }
+
+  const verification = verifyAccessToken(token);
+  if (!verification.valid || !verification.decoded) {
+    return res.status(401).json({ success: false, message: 'نشست کاربری معتبر نیست یا منقضی شده است.' });
+  }
+
+  const callerUser = await getEnrichedCallerUser(verification.decoded);
+  if (!callerUser) {
+    return res.status(401).json({ success: false, message: 'کاربر یافت نشد.' });
+  }
+
+  try {
+    const identity = await resolveAuthoritativeStudentIdentity(callerUser);
+    const classes = await getStudentAuthoritativeLeavePrograms(identity.candidates);
+    return res.status(200).json({
+      success: true,
+      classes
+    });
+  } catch (error: any) {
+    logger.error('[My Leave Classes Error]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'خطا در دریافت لیست کلاس‌های ثبت‌نام‌شده شما.'
     });
   }
 });
