@@ -58,7 +58,7 @@ function isMatchingGrade(itemGrade: string | undefined | null, targetGrade: stri
 
   return false;
 }
-import { cn } from '../lib/utils';
+import { cn, compareStudentsByLastName, formatStudentDisplayName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import {
@@ -476,7 +476,7 @@ export default function CourseSelection() {
       emitSaveConfirmation({
         variant: 'success',
         title: 'تایید انتخاب واحد انجام شد',
-        message: `انتخاب واحد طلبه ${req.studentName} با موفقیت تایید و ثبت‌نام خودکار انجام گردید.`
+        message: `انتخاب واحد طلبه ${formatStudentDisplayName(req.studentName, 'طلبه')} با موفقیت تایید و ثبت‌نام خودکار انجام گردید.`
       });
     } catch (err) {
       console.error('Error approving request:', err);
@@ -551,7 +551,7 @@ export default function CourseSelection() {
       if (filterPeriodId !== 'all' && r.periodId !== filterPeriodId) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        return r.studentName.toLowerCase().includes(q) || (r.nationalId && r.nationalId.includes(q));
+        return r.studentName.toLowerCase().includes(q) || formatStudentDisplayName(r.studentName).toLowerCase().includes(q) || (r.nationalId && r.nationalId.includes(q));
       }
       return true;
     });
@@ -595,7 +595,7 @@ export default function CourseSelection() {
 
             {currentStudentObj && (
               <div className="text-left bg-indigo-950/60 p-3 rounded-2xl border border-indigo-700/60 text-xs">
-                <p className="font-black text-white">{currentStudentObj.name}</p>
+                <p className="font-black text-white">{formatStudentDisplayName(currentStudentObj, currentStudentObj.name)}</p>
                 <p className="text-[10px] text-indigo-300 font-bold">پایه تحصیلی: {currentStudentObj.grade || 'نامشخص'}</p>
               </div>
             )}
@@ -1060,10 +1060,10 @@ export default function CourseSelection() {
                   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                     <div className="flex items-center gap-2.5">
                       <div className="w-9 h-9 bg-indigo-50 text-indigo-700 font-black rounded-xl flex items-center justify-center text-xs">
-                        {req.studentName[0] || 'ط'}
+                        {formatStudentDisplayName(req.studentName, 'ط').charAt(0) || 'ط'}
                       </div>
                       <div>
-                        <h4 className="font-black text-sm text-slate-900">{req.studentName}</h4>
+                        <h4 className="font-black text-sm text-slate-900">{formatStudentDisplayName(req.studentName, 'طلبه')}</h4>
                         <p className="text-[10px] text-slate-400 font-bold">
                           {req.studentGrade} {req.nationalId ? `| کد ملی: ${req.nationalId}` : ''}
                         </p>
@@ -1458,7 +1458,7 @@ export default function CourseSelection() {
                             const stObj = students.find(s => s.id === stId);
                             return (
                               <span key={stId} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-100 text-indigo-900 text-[11px] font-bold border border-indigo-200">
-                                <span>{stObj?.name || stId} ({stObj?.grade || 'پایه نامشخص'})</span>
+                                <span>{stObj ? formatStudentDisplayName(stObj, stId) : stId} ({stObj?.grade || 'پایه نامشخص'})</span>
                                 <button
                                   type="button"
                                   onClick={() => setPeriodCustomStudentIds(prev => prev.filter(id => id !== stId))}
@@ -1488,12 +1488,16 @@ export default function CourseSelection() {
                       {studentSearchTerm.trim().length > 0 && (
                         <div className="bg-white rounded-xl border border-indigo-200 max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
                           {students
-                            .filter(s => s.name.includes(studentSearchTerm) || (s.nationalId && s.nationalId.includes(studentSearchTerm)))
+                            .filter(s => {
+                              const formatted = formatStudentDisplayName(s, '');
+                              return s.name.includes(studentSearchTerm) || formatted.includes(studentSearchTerm) || (s.nationalId && s.nationalId.includes(studentSearchTerm));
+                            })
+                            .sort(compareStudentsByLastName)
                             .map(st => {
                               const isAdded = periodCustomStudentIds.includes(st.id);
                               return (
                                 <div key={st.id} className="p-2 flex items-center justify-between hover:bg-slate-50">
-                                  <span>{st.name} ({st.grade || 'پایه نامشخص'})</span>
+                                  <span>{formatStudentDisplayName(st, 'طلبه')} ({st.grade || 'پایه نامشخص'})</span>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1715,7 +1719,7 @@ export default function CourseSelection() {
             >
               <h3 className="font-black text-sm text-rose-900 flex items-center gap-2">
                 <XCircle size={18} />
-                <span>رد درخواست انتخاب واحد {rejectModalRequest.studentName}</span>
+                <span>رد درخواست انتخاب واحد {formatStudentDisplayName(rejectModalRequest.studentName, 'طلبه')}</span>
               </h3>
 
               <div className="space-y-2 text-xs font-bold">

@@ -35,7 +35,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import { emitSaveConfirmation } from '../../lib/saveFeedback';
 import { useAuth } from '../../context/AuthContext';
@@ -450,12 +450,21 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
     });
   }, [effectiveStartDate, effectiveEndDate, baseReservations, periods, currentPeriod, kitchenHolidays, selectedMealTypeFilter]);
 
+  const isStudentReservation = (r: { personRoleTitle?: string }) =>
+    !r.personRoleTitle || r.personRoleTitle === 'طلبه';
+
+  const formatReservationDisplayName = (r: { studentId?: string; studentName: string; personRoleTitle?: string }) =>
+    isStudentReservation(r)
+      ? resolveStudentDisplayNameFromList(students, r.studentId, r.studentName)
+      : r.studentName;
+
   // Filtered reservations for Student Breakdown Table
   const filteredReservations = useMemo(() => {
     return studentBreakdownList.filter(r => {
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
-        const matchesName = r.studentName.toLowerCase().includes(q);
+        const disp = formatReservationDisplayName(r).toLowerCase();
+        const matchesName = r.studentName.toLowerCase().includes(q) || disp.includes(q);
         const matchesNational = r.nationalId?.includes(q);
         if (!matchesName && !matchesNational) return false;
       }
@@ -927,7 +936,7 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
       emitSaveConfirmation({
         variant: 'success',
         title: 'ثبت رزرو غذا با موفقیت انجام شد',
-        message: `رزرو «${studentName}» با موفقیت ثبت/ویرایش گردید.`
+        message: `رزرو «${manualRoleType === 'student' ? formatStudentDisplayName(studentName) : studentName}» با موفقیت ثبت/ویرایش گردید.`
       });
     } catch (err) {
       console.error('Error saving manual reservation:', err);
@@ -971,7 +980,7 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
   const exportStudentBreakdownToExcel = () => {
     const dataRows = filteredReservations.map((r, idx) => ({
       'ردیف': idx + 1,
-      'نام و نام خانوادگی': r.studentName,
+      'نام و نام خانوادگی': formatReservationDisplayName(r),
       'عنوان / سمت': r.personRoleTitle || 'طلبه',
       'پایه تحصیلی': r.grade || 'نامشخص',
       'کد ملی': r.nationalId || '-',
@@ -1829,7 +1838,7 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
                         <div key={r.id} className="rounded-2xl border border-slate-200/90 p-3.5 space-y-2.5 bg-slate-50/40">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <h4 className="text-xs font-black text-slate-900 truncate">{r.studentName}</h4>
+                              <h4 className="text-xs font-black text-slate-900 truncate">{formatReservationDisplayName(r)}</h4>
                               <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
                                 <span>{r.personRoleTitle || 'طلبه'}</span>
                                 {r.grade && (
@@ -1943,7 +1952,7 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
                                 <tr key={`lunch_${r.id}`} className="hover:bg-amber-50/30 transition-colors">
                                   <td className="py-2.5 px-3 font-mono text-slate-500">{idx + 1}</td>
                                   <td className="py-2.5 px-3">
-                                    <span className="font-black text-slate-900 block">{r.studentName}</span>
+                                    <span className="font-black text-slate-900 block">{formatReservationDisplayName(r)}</span>
                                     {r.nationalId && <span className="text-[10px] font-mono text-slate-400">{r.nationalId}</span>}
                                   </td>
                                   <td className="py-2.5 px-3">
@@ -2051,7 +2060,7 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
                                 <tr key={`dinner_${r.id}`} className="hover:bg-indigo-50/30 transition-colors">
                                   <td className="py-2.5 px-3 font-mono text-slate-500">{idx + 1}</td>
                                   <td className="py-2.5 px-3">
-                                    <span className="font-black text-slate-900 block">{r.studentName}</span>
+                                    <span className="font-black text-slate-900 block">{formatReservationDisplayName(r)}</span>
                                     {r.nationalId && <span className="text-[10px] font-mono text-slate-400">{r.nationalId}</span>}
                                   </td>
                                   <td className="py-2.5 px-3">
@@ -2794,11 +2803,16 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
                       className="w-full bg-white border border-slate-200 rounded-xl p-2.5 outline-none font-bold text-slate-800"
                     >
                       <option value="">-- انتخاب طلبه از بانک اطلاعات طلاب --</option>
-                      {students
-                        .filter(s => s.name.includes(manualSearchQuery) || (s.nationalId && s.nationalId.includes(manualSearchQuery)))
+                      {[...students]
+                        .sort(compareStudentsByLastName)
+                        .filter(s => {
+                          const q = manualSearchQuery.trim().toLowerCase();
+                          if (!q) return true;
+                          return s.name.toLowerCase().includes(q) || formatStudentDisplayName(s).toLowerCase().includes(q) || (s.nationalId && s.nationalId.includes(q));
+                        })
                         .map(s => (
                           <option key={s.id} value={s.id}>
-                            {s.name} ({s.grade || 'نامشخص'}) {s.livingStatus === 'خوابگاه' ? '[خوابگاهی]' : ''}
+                            {formatStudentDisplayName(s)} ({s.grade || 'نامشخص'}) {s.livingStatus === 'خوابگاه' ? '[خوابگاهی]' : ''}
                           </option>
                         ))}
                     </select>
@@ -3051,7 +3065,7 @@ export default function LunchManagement({ onNavigateTab }: LunchManagementProps)
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-sm font-black text-slate-900">
-                  تقویم تفصیلی روزهای رزرو شده: {selectedStudentForCalendar.studentName}
+                  تقویم تفصیلی روزهای رزرو شده: {formatReservationDisplayName(selectedStudentForCalendar)}
                 </h3>
                 <span className="text-[11px] text-slate-500">
                   دوره: {currentPeriod.title} ({currentPeriod.startDate} الی {currentPeriod.endDate})

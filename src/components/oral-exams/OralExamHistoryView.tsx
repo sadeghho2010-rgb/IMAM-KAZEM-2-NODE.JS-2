@@ -26,7 +26,7 @@ import {
 import { OralExamPeriod, OralExamStudentRecord, Student, Teacher, ScopeBook } from '../../types';
 import { exportPeriodResultsExcel, exportReportWordDoc, toPersianDigits } from './OralExamDocGenerator';
 import { localDb } from '../../lib/localDb';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { useIsAdminMobile } from '../admin/mobile/AdminMobileContext';
 import {
   MobileSectionHeader,
@@ -366,7 +366,7 @@ export default function OralExamHistoryView({
           'ردیف': rows.length + 1,
           'نام استاد ممتحن': t.teacherName,
           'عنوان دوره آزمون': st.periodTitle,
-          'نام طلبه': st.studentName,
+          'نام خانوادگی و نام طلبه': resolveStudentDisplayNameFromList(students, (st as any).studentId, st.studentName, 'طلبه'),
           'پایه تحصیلی': st.grade,
           'درس امتحانی': st.subject,
           'نمره (از ۲۰)': st.score,
@@ -402,7 +402,7 @@ export default function OralExamHistoryView({
           rIdx++,
           t.teacherName,
           st.periodTitle,
-          st.studentName,
+          resolveStudentDisplayNameFromList(students, (st as any).studentId, st.studentName, 'طلبه'),
           st.grade,
           st.subject,
           st.score,
@@ -517,7 +517,7 @@ export default function OralExamHistoryView({
           rIdx++,
           b.bookTitle,
           rec.periodTitle,
-          rec.studentName,
+          resolveStudentDisplayNameFromList(students, (rec as any).studentId, rec.studentName, 'طلبه'),
           rec.grade,
           rec.scopeStr,
           rec.examinerName,
@@ -599,9 +599,10 @@ export default function OralExamHistoryView({
   const handleExportStudentTranscriptWord = () => {
     if (!selectedStudent) return;
 
-    const reportTitle = `کارنامه و سوابق امتحانات شفاهی طلبه ${selectedStudent.name}`;
+    const selectedDisplayName = formatStudentDisplayName(selectedStudent, 'طلبه');
+    const reportTitle = `کارنامه و سوابق امتحانات شفاهی طلبه ${selectedDisplayName}`;
     const meta = [
-      { label: 'نام طلبه', value: selectedStudent.name },
+      { label: 'نام خانوادگی و نام طلبه', value: selectedDisplayName },
       { label: 'پایه تحصیلی', value: selectedStudent.grade || '-' },
       { label: 'کد ملی', value: selectedStudent.nationalId || '-' },
       { label: 'شماره همراه', value: selectedStudent.phone || '-' }
@@ -1153,7 +1154,7 @@ export default function OralExamHistoryView({
                             {t.evaluatedStudents.map((st, idx) => (
                               <tr key={idx} className="hover:bg-slate-50/50">
                                 <td className="py-2 px-3 text-center text-slate-400">{idx + 1}</td>
-                                <td className="py-2 px-3 font-bold text-slate-800">{st.studentName}</td>
+                                <td className="py-2 px-3 font-bold text-slate-800">{resolveStudentDisplayNameFromList(students, (st as any).studentId, st.studentName, 'طلبه')}</td>
                                 <td className="py-2 px-3 text-slate-500">{st.grade}</td>
                                 <td className="py-2 px-3 text-slate-600">{st.periodTitle}</td>
                                 <td className="py-2 px-3 font-medium">
@@ -1241,7 +1242,7 @@ export default function OralExamHistoryView({
                             {b.recordsList.map((rec, idx) => (
                               <tr key={idx} className="hover:bg-slate-50/50">
                                 <td className="py-2 px-3 text-center text-slate-400">{idx + 1}</td>
-                                <td className="py-2 px-3 font-bold text-slate-800">{rec.studentName}</td>
+                                <td className="py-2 px-3 font-bold text-slate-800">{resolveStudentDisplayNameFromList(students, (rec as any).studentId, rec.studentName, 'طلبه')}</td>
                                 <td className="py-2 px-3 text-slate-500">{rec.grade}</td>
                                 <td className="py-2 px-3 text-slate-700 max-w-[200px] truncate">{rec.scopeStr}</td>
                                 <td className="py-2 px-3 font-medium text-slate-800">{rec.examinerName}</td>
@@ -1285,7 +1286,14 @@ export default function OralExamHistoryView({
                   />
                   {studentSearchInput && (
                     <div className="mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100 z-20">
-                      {students.filter(s => s.name.includes(studentSearchInput) || (s.nationalId && s.nationalId.includes(studentSearchInput))).slice(0, 10).map(s => (
+                      {students
+                        .filter(s => {
+                          const formatted = formatStudentDisplayName(s, '');
+                          return s.name.includes(studentSearchInput) || formatted.includes(studentSearchInput) || (s.nationalId && s.nationalId.includes(studentSearchInput));
+                        })
+                        .sort(compareStudentsByLastName)
+                        .slice(0, 10)
+                        .map(s => (
                         <div
                           key={s.id}
                           onClick={() => {
@@ -1294,7 +1302,7 @@ export default function OralExamHistoryView({
                           }}
                           className="p-2 text-xs hover:bg-slate-50 cursor-pointer flex items-center justify-between"
                         >
-                          <span className="font-bold text-slate-800">{s.name}</span>
+                          <span className="font-bold text-slate-800">{formatStudentDisplayName(s, 'طلبه')}</span>
                           <span className="text-slate-400">{s.grade}</span>
                         </div>
                       ))}
@@ -1313,10 +1321,10 @@ export default function OralExamHistoryView({
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-xl bg-slate-200 flex items-center justify-center font-bold text-slate-700">
-                        {selectedStudent.name[0]}
+                        {formatStudentDisplayName(selectedStudent, 'ط')[0]}
                       </div>
                       <div>
-                        <h4 className="font-extrabold text-sm text-slate-900">{selectedStudent.name}</h4>
+                        <h4 className="font-extrabold text-sm text-slate-900">{formatStudentDisplayName(selectedStudent, 'طلبه')}</h4>
                         <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
                           <span>{selectedStudent.grade}</span>
                           <span>·</span>
@@ -1465,7 +1473,7 @@ export default function OralExamHistoryView({
                       viewingPeriodRecords.map((rec, idx) => (
                         <tr key={rec.id} className="hover:bg-slate-50/60">
                           <td className="py-3 px-3 text-center text-slate-400">{idx + 1}</td>
-                          <td className="py-3 px-3 font-bold text-slate-900">{rec.studentName}</td>
+                          <td className="py-3 px-3 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, rec.studentId, rec.studentName, 'طلبه')}</td>
                           <td className="py-3 px-3 font-mono text-slate-600 text-[11px]">{rec.examTime || '-'}</td>
                           
                           {/* Fiqh */}
@@ -1541,7 +1549,7 @@ export default function OralExamHistoryView({
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h4 className="font-bold text-base text-slate-900">
-                ویرایش نتیجه امتحان «{editingStudentRecord.studentName}»
+                ویرایش نتیجه امتحان «{resolveStudentDisplayNameFromList(students, editingStudentRecord.studentId, editingStudentRecord.studentName, 'طلبه')}»
               </h4>
               <button
                 onClick={() => setEditingStudentRecord(null)}

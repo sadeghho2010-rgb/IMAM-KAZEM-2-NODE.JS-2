@@ -13,7 +13,7 @@ import {
   Search,
   AlertCircle,
 } from 'lucide-react';
-import { cn } from '../../../lib/utils';
+import { cn, compareStudentsByLastName, formatStudentDisplayName } from '../../../lib/utils';
 import { localDb } from '../../../lib/localDb';
 import { emitSaveConfirmation } from '../../../lib/saveFeedback';
 import { useAuth } from '../../../context/AuthContext';
@@ -143,19 +143,23 @@ export const StudentMobileDiscussion: React.FC<StudentMobileDiscussionProps> = (
 
   const displayedPeers = useMemo(() => {
     const list = memberScopeTab === 'grade' ? sameGradeStudents : allSchoolOtherStudents;
-    if (!studentSearch.trim()) return list;
-    const q = studentSearch.trim().toLowerCase();
-    return list.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        (s.studentCode && s.studentCode.includes(q)) ||
-        (s.nationalId && s.nationalId.includes(q))
-    );
+    const filtered = !studentSearch.trim()
+      ? list
+      : list.filter((s) => {
+          const q = studentSearch.trim().toLowerCase();
+          return (
+            s.name.toLowerCase().includes(q) ||
+            formatStudentDisplayName(s).toLowerCase().includes(q) ||
+            (s.studentCode && s.studentCode.includes(q)) ||
+            (s.nationalId && s.nationalId.includes(q))
+          );
+        });
+    return [...filtered].sort(compareStudentsByLastName);
   }, [memberScopeTab, sameGradeStudents, allSchoolOtherStudents, studentSearch]);
 
   const handleOpenModal = () => {
     setFormError('');
-    setFormTitle(`گروه مباحثه ${studentObj?.name || currentUser?.name || ''}`);
+    setFormTitle(`گروه مباحثه ${formatStudentDisplayName(studentObj || currentUser?.name || '')}`);
     setFormMemberStudentIds(sId ? [String(sId)] : []);
     const gradeMainProgs = availablePrograms.filter((p) => p.grade === studentGrade);
     setFormProgramIds(gradeMainProgs.length > 0 ? gradeMainProgs.map((p) => p.id) : []);
@@ -384,14 +388,14 @@ export const StudentMobileDiscussion: React.FC<StudentMobileDiscussionProps> = (
                   <span className="text-[10.5px] text-slate-500 font-bold block">اعضای گروه مباحثه:</span>
                   <div className="flex flex-wrap gap-1.5">
                     <span className="px-2.5 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10.5px] font-bold">
-                      {studentObj?.name || currentUser?.name || 'شما'} (من)
+                      {formatStudentDisplayName(studentObj || currentUser?.name, 'شما')} (من)
                     </span>
                     {partners.map((p) => (
                       <span
                         key={p.id}
                         className="px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-[10.5px] font-medium"
                       >
-                        {p.name}
+                        {formatStudentDisplayName(p)}
                       </span>
                     ))}
                     {(g.externalMembers || []).map((ext, idx) => (
@@ -602,7 +606,7 @@ export const StudentMobileDiscussion: React.FC<StudentMobileDiscussionProps> = (
                             key={memId}
                             className="px-2 py-1 rounded-lg bg-indigo-100 text-indigo-900 border border-indigo-200 text-[10.5px] font-bold flex items-center gap-1"
                           >
-                            <span>{st?.name || (isMe ? 'شما' : 'طلبه')}</span>
+                            <span>{st ? formatStudentDisplayName(st) : (isMe ? 'شما' : 'طلبه')}</span>
                             {!isMe && (
                               <button
                                 type="button"
@@ -634,7 +638,7 @@ export const StudentMobileDiscussion: React.FC<StudentMobileDiscussionProps> = (
                           )}
                         >
                           <div className="flex items-center gap-1.5 truncate">
-                            <span>{st.name}</span>
+                            <span>{formatStudentDisplayName(st)}</span>
                             <span className="text-[10px] opacity-75 font-normal">({st.grade || 'طلبه'})</span>
                           </div>
                           {isSelected && <CheckCircle2 size={15} className="shrink-0" />}

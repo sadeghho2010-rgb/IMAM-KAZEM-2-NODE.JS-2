@@ -41,7 +41,7 @@ import {
 } from '../types';
 import { useMentor } from '../context/MentorContext';
 import { useAuth } from '../context/AuthContext';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { exportElementToPdf } from '../lib/pdfExport';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
@@ -520,7 +520,7 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
     if (!element) return;
 
     const selStudent = students.find(s => s.id === selectedStudentId);
-    const studentName = selStudent ? selStudent.name.replace(/\s+/g, '_') : 'طلبه';
+    const studentName = selStudent ? formatStudentDisplayName(selStudent, 'طلبه').replace(/\s+/g, '_') : 'طلبه';
     
     setIsExporting(true);
     try {
@@ -1035,9 +1035,9 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
               }}
             >
               <option value="" className="text-slate-900">انتخاب طلبه فعال...</option>
-              {students.map(s => (
+              {[...students].sort(compareStudentsByLastName).map(s => (
                 <option key={s.id} value={s.id} className="text-slate-900">
-                  {s.name} ({s.grade || 'نامشخص'})
+                  {formatStudentDisplayName(s, 'طلبه')} ({s.grade || 'نامشخص'})
                 </option>
               ))}
             </select>
@@ -1100,7 +1100,7 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                     }}
                   >
                     <option value="">انتخاب طلبه فعال...</option>
-                    {students.map(s => <option key={s.id} value={s.id}>{s.name} ({s.grade || 'نامشخص'})</option>)}
+                    {[...students].sort(compareStudentsByLastName).map(s => <option key={s.id} value={s.id}>{formatStudentDisplayName(s, 'طلبه')} ({s.grade || 'نامشخص'})</option>)}
                   </select>
                 </div>
               </>
@@ -1119,13 +1119,13 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-11 h-11 rounded-2xl bg-indigo-100 overflow-hidden shrink-0 border border-indigo-200 flex items-center justify-center font-black text-indigo-700 text-base">
                       {selStudentObj?.photoUrl ? (
-                        <img src={selStudentObj.photoUrl} alt={selStudentObj.name} className="w-full h-full object-cover" />
+                        <img src={selStudentObj.photoUrl} alt={formatStudentDisplayName(selStudentObj, 'طلبه')} className="w-full h-full object-cover" />
                       ) : (
-                        selStudentObj?.name.charAt(0)
+                        formatStudentDisplayName(selStudentObj, 'ط').charAt(0)
                       )}
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-sm font-black text-slate-900 truncate">{selStudentObj?.name}</h3>
+                      <h3 className="text-sm font-black text-slate-900 truncate">{formatStudentDisplayName(selStudentObj, 'طلبه')}</h3>
                       <p className="text-[11px] text-slate-500 font-bold truncate">
                         {selStudentObj?.grade || 'نامشخص'} · پژوهش فعال: {research?.topic ? 'دارد' : 'ندارد'}
                       </p>
@@ -1174,13 +1174,13 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                 <div className="flex items-center gap-3.5">
                   <div className="w-13 h-13 rounded-2xl bg-indigo-100 overflow-hidden shrink-0 border-2 border-indigo-200 flex items-center justify-center font-black text-indigo-700 text-lg shadow-sm">
                     {selStudentObj?.photoUrl ? (
-                      <img src={selStudentObj.photoUrl} alt={selStudentObj.name} className="w-full h-full object-cover" />
+                      <img src={selStudentObj.photoUrl} alt={formatStudentDisplayName(selStudentObj, 'طلبه')} className="w-full h-full object-cover" />
                     ) : (
-                      selStudentObj?.name.charAt(0)
+                      formatStudentDisplayName(selStudentObj, 'ط').charAt(0)
                     )}
                   </div>
                   <div>
-                    <h3 className="text-base font-black text-slate-900">{selStudentObj?.name}</h3>
+                    <h3 className="text-base font-black text-slate-900">{formatStudentDisplayName(selStudentObj, 'طلبه')}</h3>
                     <div className="flex items-center gap-3 mt-1 text-[11px] text-slate-500 font-medium">
                       <span>پایه تحصیلی: <strong className="text-slate-800">{selStudentObj?.grade || 'نامشخص'}</strong></span>
                       {selStudentObj?.nationalId && <span>کد ملی: <strong className="text-slate-800">{selStudentObj.nationalId}</strong></span>}
@@ -1786,7 +1786,7 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                 <div>
                   <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
                     <Award size={18} className="text-emerald-600" />
-                    {isStudentUser ? 'مهارت‌های پژوهشی احراز شده من' : `پایش و ارزیابی مهارت‌های پژوهشی ${selStudentObj?.name}`}
+                    {isStudentUser ? 'مهارت‌های پژوهشی احراز شده من' : `پایش و ارزیابی مهارت‌های پژوهشی ${formatStudentDisplayName(selStudentObj, 'طلبه')}`}
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     {isStudentUser ? 'لیست مهارت‌های پژوهشی ثبت و تایید شده برای شما' : 'علامت‌گذاری مهارت‌های احراز شده از بانک مهارت‌های تعریف‌شده در سیستم'}
@@ -2264,13 +2264,13 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                     if (!gradeSearchQuery.trim()) return true;
                     const q = gradeSearchQuery.trim().toLowerCase();
                     const res = studentResearchMap[s.id];
-                    return s.name.toLowerCase().includes(q) || (res?.topic && res.topic.toLowerCase().includes(q));
-                  }).map((s, idx) => {
+                    return s.name.toLowerCase().includes(q) || formatStudentDisplayName(s, '').toLowerCase().includes(q) || (res?.topic && res.topic.toLowerCase().includes(q));
+                  }).sort(compareStudentsByLastName).map((s, idx) => {
                     const res = studentResearchMap[s.id];
                     return (
                       <tr key={s.id} className="border-b border-slate-200">
                         <td className="p-2 border border-slate-200 text-center">{idx + 1}</td>
-                        <td className="p-2 border border-slate-200 font-bold">{s.name}</td>
+                        <td className="p-2 border border-slate-200 font-bold">{formatStudentDisplayName(s, 'طلبه')}</td>
                         <td className="p-2 border border-slate-200 text-center">{s.grade || '---'}</td>
                         <td className="p-2 border border-slate-200 text-center">{s.nationalId || '---'}</td>
                         <td className="p-2 border border-slate-200">{res?.topic || 'ثبت نشده'}</td>
@@ -2296,8 +2296,8 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
               if (!gradeSearchQuery.trim()) return true;
               const q = gradeSearchQuery.trim().toLowerCase();
               const res = studentResearchMap[s.id];
-              return s.name.toLowerCase().includes(q) || (res?.topic && res.topic.toLowerCase().includes(q));
-            }).map(s => {
+              return s.name.toLowerCase().includes(q) || formatStudentDisplayName(s, '').toLowerCase().includes(q) || (res?.topic && res.topic.toLowerCase().includes(q));
+            }).sort(compareStudentsByLastName).map(s => {
               const res = studentResearchMap[s.id];
               return (
                 <div
@@ -2313,13 +2313,13 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 font-black flex items-center justify-center shrink-0 border border-indigo-200">
                           {s.photoUrl ? (
-                            <img src={s.photoUrl} alt={s.name} className="w-full h-full object-cover rounded-xl" />
+                            <img src={s.photoUrl} alt={formatStudentDisplayName(s, 'طلبه')} className="w-full h-full object-cover rounded-xl" />
                           ) : (
-                            s.name.charAt(0)
+                            formatStudentDisplayName(s, 'ط').charAt(0)
                           )}
                         </div>
                         <div>
-                          <h4 className="text-xs font-black text-slate-900 group-hover:text-indigo-600 transition-colors">{s.name}</h4>
+                          <h4 className="text-xs font-black text-slate-900 group-hover:text-indigo-600 transition-colors">{formatStudentDisplayName(s, 'طلبه')}</h4>
                           <span className="text-[10px] font-bold text-slate-500">پایه: {s.grade || 'نامشخص'}</span>
                         </div>
                       </div>
@@ -2803,7 +2803,7 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                   <Printer size={18} className="text-emerald-600" />
-                  گزارش‌گیری PDF تخصصی برای {selStudentObj?.name}
+                  گزارش‌گیری PDF تخصصی برای {formatStudentDisplayName(selStudentObj, 'طلبه')}
                 </h3>
                 <button onClick={() => setShowStudentPdfModal(false)} className="text-slate-400 hover:text-slate-600">
                   <X size={18} />
@@ -2875,7 +2875,7 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
           <div className="border-b-2 border-slate-900 pb-6 text-center space-y-2">
             <h1 className="text-2xl font-black text-slate-900">پرونده تخصصی پژوهش و مهارت‌های علمی</h1>
             <div className="flex items-center justify-center gap-6 text-xs text-slate-600 font-bold pt-2">
-              <span>نام طلبه: <strong className="text-slate-900">{selStudentObj?.name}</strong></span>
+              <span>نام طلبه: <strong className="text-slate-900">{formatStudentDisplayName(selStudentObj, 'طلبه')}</strong></span>
               <span>پایه تحصیلی: <strong className="text-slate-900">{selStudentObj?.grade || 'نامشخص'}</strong></span>
               <span>تاریخ گزارش: <strong className="text-slate-900">{new Date().toLocaleDateString('fa-IR')}</strong></span>
             </div>
@@ -3041,7 +3041,8 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
               <div className="flex-1 overflow-y-auto pr-2 space-y-2">
                 {students
                   .filter(s => s.id !== selectedStudentId)
-                  .filter(s => s.name.toLowerCase().includes(teamSearchTerm.toLowerCase()))
+                  .filter(s => s.name.toLowerCase().includes(teamSearchTerm.toLowerCase()) || formatStudentDisplayName(s, '').toLowerCase().includes(teamSearchTerm.toLowerCase()))
+                  .sort(compareStudentsByLastName)
                   .map(student => {
                     const isSelected = research?.teamMemberIds?.includes(student.id);
                     return (
@@ -3066,7 +3067,7 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                           }}
                         />
                         <div className="flex-1">
-                          <p className="text-xs font-bold text-slate-800">{student.name}</p>
+                          <p className="text-xs font-bold text-slate-800">{formatStudentDisplayName(student, 'طلبه')}</p>
                           <p className="text-[10px] text-slate-400">پایه {student.grade}</p>
                         </div>
                       </label>
@@ -3140,7 +3141,7 @@ export default function ResearchAndFeedback({ initialStudentId }: ResearchAndFee
                         <div className="flex items-center gap-4">
                           <span className="w-8 h-8 flex items-center justify-center bg-slate-900 text-white rounded-xl text-xs font-bold">{idx + 1}</span>
                           <div>
-                            <h3 className="text-base font-black text-slate-800">{rec.studentName}</h3>
+                            <h3 className="text-base font-black text-slate-800">{resolveStudentDisplayNameFromList(students, rec.studentId, rec.studentName, 'طلبه')}</h3>
                             <p className="text-[11px] text-slate-400 font-bold">پایه تحصیلی: {rec.studentGrade}</p>
                           </div>
                         </div>

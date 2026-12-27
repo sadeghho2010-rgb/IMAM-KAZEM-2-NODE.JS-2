@@ -45,7 +45,7 @@ import {
   Tag,
   RotateCcw
 } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileHorizontalTabs, MobileSearchFilterBar } from './admin/mobile/MobileModulePrimitives';
@@ -396,7 +396,7 @@ export default function WorkflowManager({ onNavigate }: WorkflowManagerProps) {
         const matches = 
           item.title.toLowerCase().includes(q) ||
           item.description.toLowerCase().includes(q) ||
-          (item.studentName && item.studentName.toLowerCase().includes(q)) ||
+          (item.studentName && (item.studentName.toLowerCase().includes(q) || resolveStudentDisplayNameFromList(students, item.studentId, item.studentName).toLowerCase().includes(q))) ||
           (item.grade && item.grade.toLowerCase().includes(q));
         if (!matches) return false;
       }
@@ -1327,7 +1327,7 @@ export default function WorkflowManager({ onNavigate }: WorkflowManagerProps) {
                       )}
                       {item.studentName && (
                         <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700">
-                          طلبه: {item.studentName}
+                          طلبه: {resolveStudentDisplayNameFromList(students, item.studentId, item.studentName)}
                         </span>
                       )}
                       {item.dateRange && (
@@ -1822,7 +1822,7 @@ export default function WorkflowManager({ onNavigate }: WorkflowManagerProps) {
               </div>
 
               <p className="text-xs text-slate-600">
-                شما در حال رد اخطار برای <span className="font-bold">{rejectionModalItem.studentName || rejectionModalItem.title}</span> هستید. لطفاً علت عدم تایید را بنویسید:
+                شما در حال رد اخطار برای <span className="font-bold">{rejectionModalItem.studentName ? resolveStudentDisplayNameFromList(students, rejectionModalItem.studentId, rejectionModalItem.studentName) : rejectionModalItem.title}</span> هستید. لطفاً علت عدم تایید را بنویسید:
               </p>
 
               <textarea
@@ -1943,9 +1943,9 @@ export default function WorkflowManager({ onNavigate }: WorkflowManagerProps) {
                         className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-indigo-500"
                       >
                         <option value="">-- انتخاب طلبه --</option>
-                        {students.map(s => (
+                        {[...students].sort(compareStudentsByLastName).map(s => (
                           <option key={s.id} value={s.id}>
-                            {s.name} ({s.grade || 'نامشخص'})
+                            {formatStudentDisplayName(s)} ({s.grade || 'نامشخص'})
                           </option>
                         ))}
                       </select>

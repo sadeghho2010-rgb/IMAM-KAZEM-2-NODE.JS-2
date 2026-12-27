@@ -14,7 +14,12 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import {
+  cn,
+  compareStudentsByLastName,
+  formatStudentDisplayName,
+  resolveStudentDisplayNameFromList,
+} from '../../lib/utils';
 
 type CompressionStatus =
   | 'not_needed'
@@ -639,12 +644,18 @@ export default function UserPhotosManager() {
       if (!q) return true;
       return (
         p.studentName.toLowerCase().includes(q) ||
+        resolveStudentDisplayNameFromList(students, p.studentId, p.studentName).toLowerCase().includes(q) ||
         normalizeDigits(p.nationalId || '').toLowerCase().includes(q) ||
         (p.grade || '').toLowerCase().includes(q) ||
         (p.originalFileName || '').toLowerCase().includes(q)
       );
-    });
-  }, [status?.photos, searchQuery, filterMode]);
+    }).sort((a, b) =>
+      compareStudentsByLastName(
+        { name: resolveStudentDisplayNameFromList(students, a.studentId, a.studentName) },
+        { name: resolveStudentDisplayNameFromList(students, b.studentId, b.studentName) }
+      )
+    );
+  }, [status?.photos, students, searchQuery, filterMode]);
 
   const savedBytes = status ? Math.max(0, status.totalOriginalBytes - status.totalBytes) : 0;
 
@@ -956,15 +967,18 @@ export default function UserPhotosManager() {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {unmatched.map((item) => {
               const q = normalizeDigits(item.searchQuery).toLowerCase();
-              const filteredStudents = students.filter((s) => {
-                if (!q) return true;
-                return (
-                  s.name.toLowerCase().includes(q) ||
-                  normalizeDigits(s.nationalId).toLowerCase().includes(q) ||
-                  normalizeDigits(s.studentCode).toLowerCase().includes(q) ||
-                  (s.grade || '').toLowerCase().includes(q)
-                );
-              });
+              const filteredStudents = students
+                .filter((s) => {
+                  if (!q) return true;
+                  return (
+                    s.name.toLowerCase().includes(q) ||
+                    formatStudentDisplayName(s).toLowerCase().includes(q) ||
+                    normalizeDigits(s.nationalId).toLowerCase().includes(q) ||
+                    normalizeDigits(s.studentCode).toLowerCase().includes(q) ||
+                    (s.grade || '').toLowerCase().includes(q)
+                  );
+                })
+                .sort(compareStudentsByLastName);
               const willReplace = item.selectedStudentId
                 ? existingPhotoByStudentId.has(item.selectedStudentId)
                 : false;
@@ -1026,7 +1040,7 @@ export default function UserPhotosManager() {
                       <option value="">-- انتخاب طلبه مربوطه --</option>
                       {filteredStudents.slice(0, 200).map((st) => (
                         <option key={st.id} value={st.id}>
-                          {st.name} {st.nationalId ? `(${st.nationalId})` : ''} {st.grade ? `• ${st.grade}` : ''}
+                          {formatStudentDisplayName(st)} {st.nationalId ? `(${st.nationalId})` : ''} {st.grade ? `• ${st.grade}` : ''}
                         </option>
                       ))}
                     </select>
@@ -1145,7 +1159,7 @@ export default function UserPhotosManager() {
                     >
                       <img
                         src={imgSrc}
-                        alt={photo.studentName}
+                        alt={resolveStudentDisplayNameFromList(students, photo.studentId, photo.studentName)}
                         className="w-full h-full object-cover"
                         loading="lazy"
                       />
@@ -1156,7 +1170,7 @@ export default function UserPhotosManager() {
 
                     <div className="min-w-0 flex-1 space-y-1">
                       <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100 truncate">
-                        {photo.studentName}
+                        {resolveStudentDisplayNameFromList(students, photo.studentId, photo.studentName)}
                       </h4>
                       <div className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400">
                         {photo.nationalId || 'بدون کدملی'}
@@ -1246,7 +1260,7 @@ export default function UserPhotosManager() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
-                  {previewPhoto.studentName}
+                  {resolveStudentDisplayNameFromList(students, previewPhoto.studentId, previewPhoto.studentName)}
                 </h3>
                 <p className="text-xs font-mono text-slate-500">{previewPhoto.nationalId}</p>
               </div>
@@ -1259,7 +1273,7 @@ export default function UserPhotosManager() {
             </div>
             <img
               src={`/api/user-photos/${encodeURIComponent(previewPhoto.studentId)}?v=${previewPhoto.version}`}
-              alt={previewPhoto.studentName}
+              alt={resolveStudentDisplayNameFromList(students, previewPhoto.studentId, previewPhoto.studentName)}
               className="w-full max-h-[65vh] object-contain rounded-2xl bg-slate-100 dark:bg-slate-800"
             />
             <div className="flex items-center justify-between text-xs font-bold text-slate-500 dir-ltr">
@@ -1289,7 +1303,7 @@ export default function UserPhotosManager() {
               </div>
               <div>
                 <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">حذف عکس طلبه</h3>
-                <p className="text-xs text-slate-500 mt-0.5">{deleteTarget.studentName}</p>
+                <p className="text-xs text-slate-500 mt-0.5">{resolveStudentDisplayNameFromList(students, deleteTarget.studentId, deleteTarget.studentName)}</p>
               </div>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-6">

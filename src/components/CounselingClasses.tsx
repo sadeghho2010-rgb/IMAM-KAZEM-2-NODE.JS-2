@@ -48,7 +48,7 @@ import {
   CheckSquare,
   FileSpreadsheet
 } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { ShamsiDatePicker } from './ShamsiDatePicker';
 import CounselingReportsTab from './counseling/CounselingReportsTab';
@@ -360,7 +360,7 @@ export default function CounselingClasses() {
       targetStudents = students.filter(s => s.grade === selectedProg.grade);
     }
 
-    const rows: StudentBatchRow[] = targetStudents.map(s => ({
+    const rows: StudentBatchRow[] = [...targetStudents].sort(compareStudentsByLastName).map(s => ({
       studentId: s.id,
       studentName: s.name,
       grade: s.grade || selectedProg.grade || 'پایه ۷',
@@ -392,7 +392,7 @@ export default function CounselingClasses() {
         targetStudents = students.filter(s => s.grade === prog.grade);
       }
 
-      const rows: StudentBatchRow[] = targetStudents.map(s => ({
+      const rows: StudentBatchRow[] = [...targetStudents].sort(compareStudentsByLastName).map(s => ({
         studentId: s.id,
         studentName: s.name,
         grade: s.grade || prog.grade || 'پایه ۷',
@@ -746,7 +746,9 @@ export default function CounselingClasses() {
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
+        const formattedName = resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, '').toLowerCase();
         const match = (g.studentName || '').toLowerCase().includes(q) ||
+                      formattedName.includes(q) ||
                       (g.courseTitle || '').toLowerCase().includes(q) ||
                       (g.counselorTeacherName || '').toLowerCase().includes(q) ||
                       (g.counselorFeedback || '').toLowerCase().includes(q);
@@ -1696,7 +1698,7 @@ export default function CounselingClasses() {
                   <div key={g.id} className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-2xs space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h4 className="text-sm font-black text-slate-900 truncate">{g.studentName}</h4>
+                        <h4 className="text-sm font-black text-slate-900 truncate">{resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه')}</h4>
                         <p className="text-[11px] font-bold text-amber-800 mt-0.5 truncate">
                           {g.courseTitle} · استاد {g.counselorTeacherName}
                         </p>
@@ -1707,7 +1709,7 @@ export default function CounselingClasses() {
                         </span>
                         {canEditCounseling && (
                           <button
-                            onClick={() => handleDelete(g.id, g.studentName)}
+                            onClick={() => handleDelete(g.id, resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه'))}
                             className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg bg-slate-50 border border-slate-200"
                             title="حذف رکورد"
                           >
@@ -1767,7 +1769,7 @@ export default function CounselingClasses() {
                     ) : (
                       filteredSessions.map(g => (
                         <tr key={g.id} className="hover:bg-slate-50/60 transition-colors">
-                          <td className="p-3.5 font-bold text-slate-900">{g.studentName}</td>
+                          <td className="p-3.5 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه')}</td>
                           <td className="p-3.5">
                             <span className="text-[10px] px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md font-bold">
                               {g.grade || 'پایه ۷'}
@@ -1794,7 +1796,7 @@ export default function CounselingClasses() {
                           {canEditCounseling && (
                             <td className="p-3.5 text-center">
                               <button
-                                onClick={() => handleDelete(g.id, g.studentName)}
+                                onClick={() => handleDelete(g.id, resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه'))}
                                 className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
                                 title="حذف رکورد"
                               >
@@ -1926,7 +1928,7 @@ export default function CounselingClasses() {
               if (summaryGrade !== 'all' && !isMatchingGrade(s.grade, summaryGrade)) return false;
               if (summarySearch.trim()) {
                 const q = summarySearch.toLowerCase().trim();
-                const m = s.name.toLowerCase().includes(q) || (s.studentCode && s.studentCode.includes(q)) || (s.nationalId && s.nationalId.includes(q));
+                const m = s.name.toLowerCase().includes(q) || formatStudentDisplayName(s, '').toLowerCase().includes(q) || (s.studentCode && s.studentCode.includes(q)) || (s.nationalId && s.nationalId.includes(q));
                 if (!m) return false;
               }
               if (summaryTeacher !== 'all' || summaryCourse !== 'all') {
@@ -1947,41 +1949,41 @@ export default function CounselingClasses() {
                 if (summaryGrade !== 'all' && !isMatchingGrade(s.grade, summaryGrade)) return false;
                 if (summarySearch.trim()) {
                   const q = summarySearch.toLowerCase().trim();
-                  const m = s.name.toLowerCase().includes(q) || (s.studentCode && s.studentCode.includes(q)) || (s.nationalId && s.nationalId.includes(q));
-                  if (!m) return false;
-                }
-                if (summaryTeacher !== 'all' || summaryCourse !== 'all') {
-                  const hasGrade = grades.some(g =>
-                    g.studentId === s.id &&
-                    (summaryTeacher === 'all' || g.counselorTeacherName === summaryTeacher) &&
-                    (summaryCourse === 'all' || g.courseTitle === summaryCourse)
-                  );
-                  if (!hasGrade) return false;
-                }
-                return true;
-              }).map(s => {
-                const studentGrades = grades.filter(g =>
+                const m = s.name.toLowerCase().includes(q) || formatStudentDisplayName(s, '').toLowerCase().includes(q) || (s.studentCode && s.studentCode.includes(q)) || (s.nationalId && s.nationalId.includes(q));
+                if (!m) return false;
+              }
+              if (summaryTeacher !== 'all' || summaryCourse !== 'all') {
+                const hasGrade = grades.some(g =>
                   g.studentId === s.id &&
                   (summaryTeacher === 'all' || g.counselorTeacherName === summaryTeacher) &&
                   (summaryCourse === 'all' || g.courseTitle === summaryCourse)
                 );
+                if (!hasGrade) return false;
+              }
+              return true;
+            }).sort(compareStudentsByLastName).map(s => {
+              const studentGrades = grades.filter(g =>
+                g.studentId === s.id &&
+                (summaryTeacher === 'all' || g.counselorTeacherName === summaryTeacher) &&
+                (summaryCourse === 'all' || g.courseTitle === summaryCourse)
+              );
 
-                const totalSessions = studentGrades.length;
-                const alfCount = studentGrades.filter(g => g.participationScore === 'الف' || g.researchScore === 'الف').length;
-                const behCount = studentGrades.filter(g => g.participationScore === 'ب' || g.researchScore === 'ب').length;
-                const jimCount = studentGrades.filter(g => g.participationScore === 'ج' || g.researchScore === 'ج').length;
-                const dalCount = studentGrades.filter(g => g.participationScore === 'د' || g.researchScore === 'د').length;
+              const totalSessions = studentGrades.length;
+              const alfCount = studentGrades.filter(g => g.participationScore === 'الف' || g.researchScore === 'الف').length;
+              const behCount = studentGrades.filter(g => g.participationScore === 'ب' || g.researchScore === 'ب').length;
+              const jimCount = studentGrades.filter(g => g.participationScore === 'ج' || g.researchScore === 'ج').length;
+              const dalCount = studentGrades.filter(g => g.participationScore === 'د' || g.researchScore === 'د').length;
 
-                return (
-                  <div key={s.id} className={cn("bg-white border border-slate-200 shadow-xs space-y-3", isAdminMobile ? "rounded-2xl p-3.5" : "rounded-3xl p-5 space-y-4")}>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-800 font-black flex items-center justify-center text-base border border-amber-200">
-                          {s.name[0]}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="text-sm font-black text-slate-900">{s.name}</h4>
+              return (
+                <div key={s.id} className={cn("bg-white border border-slate-200 shadow-xs space-y-3", isAdminMobile ? "rounded-2xl p-3.5" : "rounded-3xl p-5 space-y-4")}>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-800 font-black flex items-center justify-center text-base border border-amber-200">
+                        {formatStudentDisplayName(s, 'ط')[0]}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-sm font-black text-slate-900">{formatStudentDisplayName(s, 'طلبه')}</h4>
                             <span className="text-[10px] px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md border border-slate-200 font-bold">
                               {s.grade || 'پایه ۷'}
                             </span>
@@ -2243,11 +2245,11 @@ export default function CounselingClasses() {
                             <div className="flex items-center gap-2 min-w-0">
                               <StudentAvatar
                                 photoUrl={row.photoUrl}
-                                name={row.studentName}
+                                name={resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه')}
                                 className="w-8 h-8 rounded-xl bg-amber-50 text-amber-800 font-black text-xs border border-amber-200"
-                                fallback={(row.studentName || 'ط').charAt(0)}
+                                fallback={resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'ط').charAt(0)}
                               />
-                              <span className="text-xs font-black text-slate-900 truncate">{row.studentName}</span>
+                              <span className="text-xs font-black text-slate-900 truncate">{resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه')}</span>
                             </div>
                             <span className="text-[10px] px-2 py-0.5 bg-white border border-slate-200 text-slate-600 rounded-md font-bold shrink-0">
                               {row.grade}
@@ -2323,11 +2325,11 @@ export default function CounselingClasses() {
                                 <div className="flex items-center gap-2">
                                   <StudentAvatar
                                     photoUrl={row.photoUrl}
-                                    name={row.studentName}
+                                    name={resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه')}
                                     className="w-8 h-8 rounded-xl bg-amber-50 text-amber-800 font-black text-xs border border-amber-200"
-                                    fallback={(row.studentName || 'ط').charAt(0)}
+                                    fallback={resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'ط').charAt(0)}
                                   />
-                                  <span className="truncate">{row.studentName}</span>
+                                  <span className="truncate">{resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه')}</span>
                                 </div>
                               </td>
                               <td className="p-2.5">
@@ -2462,7 +2464,7 @@ export default function CounselingClasses() {
                     <div key={g.id} className="p-3 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between text-xs">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900">{g.studentName}</span>
+                          <span className="font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه')}</span>
                           <span className="text-[10px] px-1.5 py-0.2 bg-white text-slate-600 rounded border border-slate-200">{g.grade}</span>
                         </div>
                         <span className="text-[11px] text-amber-800 block mt-0.5">{g.courseTitle} • {g.sessionDate}</span>
@@ -2557,7 +2559,7 @@ export default function CounselingClasses() {
                             <tbody className="divide-y divide-slate-100 font-medium">
                               {sessionGrades.map(sg => (
                                 <tr key={sg.id} className="hover:bg-slate-50 transition-colors">
-                                  <td className="p-2.5 font-bold text-slate-900">{sg.studentName}</td>
+                                  <td className="p-2.5 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, sg.studentId, sg.studentName, 'طلبه')}</td>
                                   <td className="p-2.5 text-slate-500">{sg.grade || 'پایه ۷'}</td>
                                   <td className="p-2.5 text-center">
                                     <span className={cn("px-2 py-0.5 rounded text-[10px] border", getScoreBadgeInfo(sg.participationScore, false).badgeClass)}>
@@ -2607,7 +2609,7 @@ export default function CounselingClasses() {
                   <div>
                     <h3 className="text-base font-black text-slate-900">کارنامه رسمی ارزیابی و عملکرد مشاوره</h3>
                     <p className="text-xs text-slate-500">
-                      نام طلبه: <strong className="text-slate-900">{selectedStudentReportCard.name}</strong> • پایه: <strong className="text-slate-900">{selectedStudentReportCard.grade || 'پایه ۷'}</strong> • کد طلبی: {selectedStudentReportCard.studentCode || selectedStudentReportCard.nationalId || '—'}
+                      نام طلبه: <strong className="text-slate-900">{formatStudentDisplayName(selectedStudentReportCard, 'طلبه')}</strong> • پایه: <strong className="text-slate-900">{selectedStudentReportCard.grade || 'پایه ۷'}</strong> • کد طلبی: {selectedStudentReportCard.studentCode || selectedStudentReportCard.nationalId || '—'}
                     </p>
                   </div>
                 </div>
@@ -2618,7 +2620,7 @@ export default function CounselingClasses() {
                     onClick={() => {
                       const el = document.getElementById('student-counseling-report-card');
                       if (el) {
-                        exportElementToPdf({ element: el, filename: `کارنامه_مشاوره_${selectedStudentReportCard.name.replace(/\s+/g, '_')}` });
+                        exportElementToPdf({ element: el, filename: `کارنامه_مشاوره_${formatStudentDisplayName(selectedStudentReportCard, 'طلبه').replace(/\s+/g, '_')}` });
                       }
                     }}
                     className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"

@@ -27,7 +27,7 @@ import {
   Info,
   X
 } from 'lucide-react';
-import { cn, normalizeDigits } from '../../lib/utils';
+import { cn, formatStudentDisplayName, normalizeDigits } from '../../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 
 function normalizeSearchText(value?: string | null): string {
@@ -79,6 +79,10 @@ function isStudentAccount(user: AppUser): boolean {
     return true;
   }
   return Number(user.level) === 3;
+}
+
+function formatUserDisplayName(user: AppUser): string {
+  return isStudentAccount(user) ? formatStudentDisplayName(user.name) : user.name;
 }
 
 export default function UserManagementSettings() {
@@ -389,6 +393,7 @@ export default function UserManagementSettings() {
     if (term) {
       const searchableFields = [
         u.name,
+        isStudentAccount(u) ? formatStudentDisplayName(u.name) : '',
         u.fullName,
         u.username,
         u.roleTitle,
@@ -736,10 +741,10 @@ export default function UserManagementSettings() {
                     <td className="py-3.5 px-4 font-bold text-slate-900">
                       <div className="flex items-center gap-2.5">
                         <div className={cn("w-8 h-8 rounded-xl text-white font-black flex items-center justify-center text-xs shadow-xs", user.avatarBg || 'bg-slate-600')}>
-                          {(user.name || user.username || 'ک')[0]}
+                          {(formatUserDisplayName(user) || user.username || 'ک')[0]}
                         </div>
                         <div>
-                          <span>{user.name}</span>
+                          <span>{formatUserDisplayName(user)}</span>
                           {isCurrent && (
                             <span className="mr-1.5 px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
                               شما
@@ -817,12 +822,12 @@ export default function UserManagementSettings() {
                         {user.role !== 'super_admin' && (
                           <button
                             onClick={async () => {
-                              if (window.confirm(`آیا از حذف کاربر «${user.name}» اطمینان دارید؟`)) {
+                              if (window.confirm(`آیا از حذف کاربر «${formatUserDisplayName(user)}» اطمینان دارید؟`)) {
                                 const res = await deleteUser(user.id);
                                 if (res && res.success === false) {
                                   alert(res.error || 'خطا در حذف کاربر از سرور.');
                                 } else {
-                                  showToast(`کاربر «${user.name}» با موفقیت حذف گردید.`);
+                                  showToast(`کاربر «${formatUserDisplayName(user)}» با موفقیت حذف گردید.`);
                                 }
                               }
                             }}
@@ -860,7 +865,7 @@ export default function UserManagementSettings() {
                   </div>
                   <div>
                     <h3 className="text-base font-black text-slate-900">
-                      {isEditModalOpen ? `تنظیم اختصاصی منو و دسترسی‌های کاربر: ${selectedUser?.name}` : 'تعریف کاربر جدید با تنظیمات اختصاصی منو'}
+                      {isEditModalOpen ? `تنظیم اختصاصی منو و دسترسی‌های کاربر: ${selectedUser ? formatUserDisplayName(selectedUser) : ''}` : 'تعریف کاربر جدید با تنظیمات اختصاصی منو'}
                     </h3>
                     <p className="text-[11px] text-slate-500 font-medium">
                       تعیین دقیق اینکه کاربر کدام بخش‌ها را در منو ببیند و در هر بخش مجاز، اجازه ویرایش داشته باشد یا فقط مشاهده

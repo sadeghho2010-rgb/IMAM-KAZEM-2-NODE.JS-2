@@ -48,7 +48,7 @@ import { StudentCourseProgressService } from '../services/StudentCourseProgressS
 import { dispatchDatabaseToast } from '../lib/databaseToast';
 import { useMentor, getStudentMentorKey } from '../context/MentorContext';
 import { useAuth } from '../context/AuthContext';
-import { cn, WEEK_DAYS, getProgramDays, getProgramRoomForDay, getProgramRoomsSummary } from '../lib/utils';
+import { cn, WEEK_DAYS, getProgramDays, getProgramRoomForDay, getProgramRoomsSummary, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { exportElementToPdf } from '../lib/pdfExport';
 import { exportElementToImage } from '../lib/imageExport';
@@ -932,7 +932,7 @@ export default function Programs() {
       result = students.filter(s => isProgramMatchingGradeFilter(s as any, targetEvalProgram.grade || ''));
     }
 
-    return result.sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'fa'));
+    return result.sort((a, b) => compareStudentsByLastName(a, b));
   }, [targetEvalProgram, enrollments, students]);
 
   // Export PDF Document for Teacher Evaluations
@@ -1031,7 +1031,7 @@ export default function Programs() {
             : (typeof window !== 'undefined' && rawPhoto.startsWith('/') ? `${window.location.origin}${rawPhoto}` : rawPhoto))
         : '';
       const photoCellHtml = resolvedPhoto
-        ? `<img src="${escapeHtmlAttr(resolvedPhoto)}" alt="${escapeHtmlAttr(st.name || '')}" style="width: 58px; height: 70px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 6px; display: block; margin: 0 auto;" />`
+        ? `<img src="${escapeHtmlAttr(resolvedPhoto)}" alt="${escapeHtmlAttr(formatStudentDisplayName(st, ''))}" style="width: 58px; height: 70px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 6px; display: block; margin: 0 auto;" />`
         : `<div style="width: 58px; height: 70px; border: 1px dashed #94a3b8; line-height: 70px; font-size: 8.5pt; color: #94a3b8; text-align: center; margin: 0 auto; background: #ffffff;">محل عکس</div>`;
 
       htmlStr += `
@@ -1049,7 +1049,7 @@ export default function Programs() {
               </td>
             </tr>
             <tr>
-              <td>نام و نام خانوادگی طلبه: <strong style="font-size: 11.5pt;">${st.name}</strong></td>
+              <td>نام خانوادگی و نام طلبه: <strong style="font-size: 11.5pt;">${escapeHtmlAttr(formatStudentDisplayName(st, ''))}</strong></td>
               <td>نام درس: <strong>${targetEvalProgram.title || '-'}</strong></td>
             </tr>
             <tr>
@@ -2203,7 +2203,7 @@ export default function Programs() {
       ...(prog?.studentIds || []),
       ...fromEnrollments
     ]);
-    return students.filter(s => combinedIds.has(s.id));
+    return students.filter(s => combinedIds.has(s.id)).sort((a, b) => compareStudentsByLastName(a, b));
   };
 
   // Get discussion groups linked to a program
@@ -2230,8 +2230,9 @@ export default function Programs() {
       if (!groupTitles.includes(g.title)) groupTitles.push(g.title);
       g.memberStudentIds?.filter(id => id !== studentId).forEach(partnerId => {
         const partnerStu = students.find(s => s.id === partnerId);
-        if (partnerStu && !allPartnerNames.includes(partnerStu.name)) {
-          allPartnerNames.push(partnerStu.name);
+        const partnerDisplay = partnerStu ? formatStudentDisplayName(partnerStu, partnerStu.name) : '';
+        if (partnerDisplay && !allPartnerNames.includes(partnerDisplay)) {
+          allPartnerNames.push(partnerDisplay);
         }
       });
       g.externalMembers?.forEach(ext => {
@@ -2316,13 +2317,13 @@ export default function Programs() {
       ["زمان برگزاری", `${program.day || ''} - ${program.time || ''}`],
       ["تعداد طلاب ثبت‌نام شده", pStudents.length],
       [],
-      ["ردیف", "نام و نام خانوادگی", "پایه تحصیلی", "کد ملی", "شماره تماس", "وضعیت معممی"]
+      ["ردیف", "نام خانوادگی و نام", "پایه تحصیلی", "کد ملی", "شماره تماس", "وضعیت معممی"]
     ];
 
     pStudents.forEach((st, idx) => {
       data.push([
         (idx + 1).toString(),
-        st.name,
+        formatStudentDisplayName(st, st.name || ''),
         st.grade || '---',
         st.nationalId || '---',
         st.phoneNumber || '---',
@@ -2397,13 +2398,13 @@ export default function Programs() {
         ["زمان", `${program.day || ''} - ${program.time || ''}`],
         ["تعداد طلاب", pStudents.length],
         [],
-        ["ردیف", "نام و نام خانوادگی", "پایه تحصیلی", "کد ملی", "شماره تماس"]
+        ["ردیف", "نام خانوادگی و نام", "پایه تحصیلی", "کد ملی", "شماره تماس"]
       ];
 
       pStudents.forEach((st, idx) => {
         data.push([
           (idx + 1).toString(),
-          st.name,
+          formatStudentDisplayName(st, st.name || ''),
           st.grade || '---',
           st.nationalId || '---',
           st.phoneNumber || '---'
@@ -2865,7 +2866,7 @@ export default function Programs() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {programStudents.map(student => (
                   <div key={student.id} className="bg-white/80 border border-slate-200/80 px-3 py-2 rounded-xl text-xs text-slate-800 flex items-center justify-between shadow-2xs">
-                    <span className="font-bold">{student.name}</span>
+                    <span className="font-bold">{formatStudentDisplayName(student, student.name)}</span>
                     <span className="text-[10px] text-slate-500 font-medium bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">پایه {student.grade}</span>
                   </div>
                 ))}
@@ -3974,7 +3975,7 @@ export default function Programs() {
                                     )}
                                   >
                                     <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", palette.dot)} />
-                                    <span>{st.name}</span>
+                                    <span>{formatStudentDisplayName(st, st.name)}</span>
                                     <span className={cn("text-[10px] font-normal", palette.gradeText)}>(پایه {st.grade})</span>
                                     {groupTitle ? (
                                       <span className={cn("text-[10px] font-bold px-1.5 py-0.2 rounded border font-mono", palette.badge)}>
@@ -4011,7 +4012,7 @@ export default function Programs() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                               {linkedDiscGroups.map(g => {
                                 const memberNames = (g.memberStudentIds || [])
-                                  .map(id => students.find(s => s.id === id)?.name)
+                                  .map(id => { const _s = students.find(s => s.id === id); return _s ? formatStudentDisplayName(_s, _s.name) : undefined; })
                                   .filter(Boolean);
                                 const allMembers = [...memberNames, ...(g.externalMembers?.map(m => `${m} (سایر)`) || [])];
                                 return (
@@ -4119,7 +4120,7 @@ export default function Programs() {
                                                       : "bg-amber-50 text-amber-950 border-amber-200"
                                                   )}
                                                 >
-                                                  <span>{st.name}</span>
+                                                  <span>{formatStudentDisplayName(st, st.name)}</span>
                                                   {hasPartners && <span className="text-[9px] text-emerald-700">🤝</span>}
                                                 </span>
                                               );
@@ -4187,7 +4188,7 @@ export default function Programs() {
                           <span>تعداد طلاب:</span>
                           <strong className="text-slate-900 font-black">{cpStudents.length} نفر</strong>
                           {showCounselingStudents && cpStudents.length > 0 && (
-                            <span className="text-slate-500 font-normal truncate">({cpStudents.map(s => s.name).join(' ، ')})</span>
+                            <span className="text-slate-500 font-normal truncate">({cpStudents.map(s => formatStudentDisplayName(s, s.name)).join(' ، ')})</span>
                           )}
                         </div>
                       </div>
@@ -4252,7 +4253,7 @@ export default function Programs() {
                     activePrintClass.students.map((st, idx) => (
                       <tr key={st.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}>
                         <td className="p-2 border border-slate-300 text-center font-bold">{idx + 1}</td>
-                        <td className="p-2 border border-slate-300 font-black text-slate-900">{st.name}</td>
+                        <td className="p-2 border border-slate-300 font-black text-slate-900">{formatStudentDisplayName(st, st.name)}</td>
                         <td className="p-2 border border-slate-300">پایه {st.grade || '---'}</td>
                         <td className="p-2 border border-slate-300">{st.nationalId || '---'}</td>
                         <td className="p-2 border border-slate-300">{st.phoneNumber || '---'}</td>
@@ -4327,7 +4328,7 @@ export default function Programs() {
                       <div className="grid grid-cols-2 gap-2">
                         {linkedDiscGroups.map(g => {
                           const memberNames = (g.memberStudentIds || [])
-                            .map(id => students.find(s => s.id === id)?.name)
+                            .map(id => { const _s = students.find(s => s.id === id); return _s ? formatStudentDisplayName(_s, _s.name) : undefined; })
                             .filter(Boolean);
                           const allMembers = [...memberNames, ...(g.externalMembers?.map(m => `${m} (سایر)`) || [])];
                           return (
@@ -4359,7 +4360,7 @@ export default function Programs() {
                             <div className="text-slate-600">
                               <b>طلاب مشاوره ({cpStudents.length} نفر): </b>
                               {showCounselingStudents
-                                ? (cpStudents.map(s => s.name).join(' ، ') || 'طلبه‌ای ثبت نشده')
+                                ? (cpStudents.map(s => formatStudentDisplayName(s, s.name)).join(' ، ') || 'طلبه‌ای ثبت نشده')
                                 : <span className="text-slate-500 font-bold">(نمایش اسامی فیلتر گردیده است)</span>
                               }
                             </div>
@@ -6313,7 +6314,7 @@ export default function Programs() {
                                 onChange={() => handleToggleRepStudent(student)}
                                 className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 accent-indigo-600"
                               />
-                              <span className="text-xs">{student.name}</span>
+                              <span className="text-xs">{formatStudentDisplayName(student, student.name)}</span>
                               {student.grade && (
                                 <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200">
                                   {student.grade}
@@ -7093,10 +7094,10 @@ export default function Programs() {
                 <div className="bg-slate-50 border-2 border-slate-800 p-2.5 rounded-xl flex items-center gap-3">
                   <StudentAvatar
                     photoUrl={studentPhoto}
-                    name={student.name}
+                    name={formatStudentDisplayName(student, student.name)}
                     eager
                     className="w-14 h-16 rounded-lg border border-slate-400 bg-indigo-100 text-indigo-900 font-black text-lg"
-                    fallback={student.name ? student.name.charAt(0) : '؟'}
+                    fallback={formatStudentDisplayName(student, student.name) ? formatStudentDisplayName(student, student.name).charAt(0) : '؟'}
                   />
 
                   <div className="flex-1 text-xs space-y-1">
@@ -7105,7 +7106,7 @@ export default function Programs() {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-slate-900 text-[11px]">
-                      <div>نام طلبه: <strong className="text-xs font-black">{student.name}</strong></div>
+                      <div>نام خانوادگی و نام طلبه: <strong className="text-xs font-black">{formatStudentDisplayName(student, student.name)}</strong></div>
                       <div>نام درس: <strong className="font-extrabold">{targetEvalProgram.title || '-'}</strong></div>
                       <div>پایه تحصیلی: <strong className="font-extrabold">{student.grade || targetEvalProgram.grade || '-'}</strong> &nbsp;(کد: {student.studentCode || student.nationalId || '-'})</div>
                       <div>زمان و مکان: <strong className="font-extrabold">{targetEvalProgram.time || '-'}</strong> &nbsp;(مَدرَس {getProgramRoomsSummary(targetEvalProgram) || '-'})</div>

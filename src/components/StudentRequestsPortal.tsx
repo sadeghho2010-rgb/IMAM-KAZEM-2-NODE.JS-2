@@ -10,7 +10,8 @@ import {
   LeaveRequestDetails,
   Program,
   AttendanceSessionLog,
-  StudentAttendanceDetail
+  StudentAttendanceDetail,
+  Student
 } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { localDb } from '../lib/localDb';
@@ -68,7 +69,7 @@ import {
   FileCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, resolveStudentDisplayNameFromList } from '../lib/utils';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileHorizontalTabs, MobileSearchFilterBar } from './admin/mobile/MobileModulePrimitives';
 
@@ -129,12 +130,19 @@ export default function StudentRequestsPortal() {
   const { currentUser, isSuperAdmin } = useAuth();
   const [requests, setRequests] = useState<StudentRequest[]>([]);
   const [programs, setPrograms] = useState<Program[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
   const [globalConfig, setGlobalConfig] = useState<GlobalRequestsConfig>(DEFAULT_GLOBAL_REQUESTS_CONFIG);
   const [unitSettings, setUnitSettings] = useState<Record<RequestTargetUnit, UnitRequestSettings>>(DEFAULT_UNIT_SETTINGS);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Determine Persona
-  const isStudentUser = currentUser?.level === 3 || currentUser?.role === 'student' || currentUser?.role === 'class_representative';
+  // Determine Persona (aligned with server isStudentLevelUser to handle string/number level safely)
+  const isStudentUser = Boolean(
+    currentUser &&
+    currentUser.role !== 'teacher' &&
+    Number(currentUser.level) !== 1 &&
+    Number(currentUser.level) !== 2 &&
+    (Number(currentUser.level) === 3 || currentUser.role === 'student' || currentUser.role === 'class_representative')
+  );
   
   // Officer unit specialization
   const isEduOfficer = currentUser?.role === 'education_manager' || currentUser?.username === 'SHAH' || (currentUser?.name && currentUser.name.includes('آموزش'));
@@ -208,15 +216,20 @@ export default function StudentRequestsPortal() {
         }
       } catch (srvErr) {}
 
-      const [reqList, progsList] = await Promise.all([
+      const [reqList, progsList, studsList] = await Promise.all([
         freshRequests.length > 0
           ? Promise.resolve(freshRequests)
           : localDb.getDocs<StudentRequest>('student_requests'),
-        localDb.getDocs<Program>('programs')
+        localDb.getDocs<Program>('programs'),
+        localDb.getDocs<Student>('students')
       ]);
 
       if (Array.isArray(progsList)) {
         setPrograms(progsList);
+      }
+
+      if (Array.isArray(studsList)) {
+        setStudents(studsList);
       }
 
       if (freshRequests.length === 0 && Array.isArray(reqList)) {
@@ -331,6 +344,13 @@ export default function StudentRequestsPortal() {
     }
   };
 
+  // Reset cached leave classes when authenticated user changes to prevent stale cross-account display
+  useEffect(() => {
+    setEnrolledLeaveClasses([]);
+    setSelectedClassesForLeave([]);
+    setLeaveClassesError('');
+  }, [currentUser?.id, currentUser?.username]);
+
   useEffect(() => {
     if (isStudentUser && showLeaveRequestModal) {
       loadStudentLeaveClasses();
@@ -378,24 +398,21 @@ export default function StudentRequestsPortal() {
     };
   }, [weekOffset]);
 
-  // Student's enrolled programs for leave requests (strictly server-verified for students; no grade or all-programs fallback)
+  // Student's enrolled programs for leave requests (strictly server-verified; zero grade or all-programs fallback for students)
   const studentPrograms = useMemo(() => {
     if (isStudentUser) {
       return enrolledLeaveClasses;
     }
 
-    const studentGrade = (currentUser?.gradeLabel || 'پایه ۷').trim();
     const sId = String(currentUser?.studentId || currentUser?.linkedStudentId || currentUser?.id || '').trim();
-
     const filtered = programs.filter(p => {
-      const matchesGrade = !p.grade || p.grade === 'همه پایه‌ها' || isSameGrade(p.grade, studentGrade);
+      if (!p || (p as any).status === 'deleted' || (p as any).isDeleted) return false;
       const matchesEnrollment = sId && Array.isArray((p as any).studentIds) && (p as any).studentIds.map(String).includes(sId);
       const matchesRep = sId && Array.isArray((p as any).representativeStudentIds) && (p as any).representativeStudentIds.map(String).includes(sId);
-      return matchesGrade || matchesEnrollment || matchesRep;
+      return matchesEnrollment || matchesRep;
     });
 
-    if (filtered.length > 0) return filtered;
-    return programs;
+    return filtered.length > 0 ? filtered : programs;
   }, [isStudentUser, enrolledLeaveClasses, programs, currentUser]);
 
   // Keep selected leave classes strictly within the student's currently enrolled classes
@@ -1202,6 +1219,7 @@ export default function StudentRequestsPortal() {
       const q = searchQuery.toLowerCase();
       const match = (r.title || '').toLowerCase().includes(q) ||
                     (r.studentName || '').toLowerCase().includes(q) ||
+                    resolveStudentDisplayNameFromList(students, r.studentId, r.studentName).toLowerCase().includes(q) ||
                     (r.category || '').toLowerCase().includes(q) ||
                     (r.description || '').toLowerCase().includes(q) ||
                     (r.officialReply || '').toLowerCase().includes(q);
@@ -1810,13 +1828,13 @@ export default function StudentRequestsPortal() {
                       ? "bg-amber-100 text-amber-900 border-amber-300" 
                       : "bg-indigo-100 text-indigo-900 border-indigo-200"
                   )}>
-                    {req.studentName?.[0] || 'ط'}
+                    {resolveStudentDisplayNameFromList(students, req.studentId, req.studentName, 'ط')[0] || 'ط'}
                   </div>
 
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap text-xs">
                       <span className="font-black text-slate-900 truncate">
-                        {req.studentName}
+                        {resolveStudentDisplayNameFromList(students, req.studentId, req.studentName)}
                       </span>
 
                       {req.grade && (
@@ -1917,13 +1935,13 @@ export default function StudentRequestsPortal() {
                         ? "bg-amber-500 text-white border-amber-600 animate-pulse"
                         : "bg-indigo-100 text-indigo-900 border-indigo-200"
                     )}>
-                      {group.studentName?.[0] || 'ط'}
+                      {resolveStudentDisplayNameFromList(students, group.studentId, group.studentName, 'ط')[0] || 'ط'}
                     </div>
 
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap text-xs">
                         <span className="font-black text-sm text-slate-900 truncate">
-                          {group.studentName}
+                          {resolveStudentDisplayNameFromList(students, group.studentId, group.studentName)}
                         </span>
 
                         {group.grade && (
@@ -2149,7 +2167,7 @@ export default function StudentRequestsPortal() {
               <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between border-b border-white/10 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center font-black text-amber-300 text-sm shrink-0">
-                    {selectedRequestDetail.studentName?.[0] || 'ط'}
+                    {resolveStudentDisplayNameFromList(students, selectedRequestDetail.studentId, selectedRequestDetail.studentName, 'ط')[0] || 'ط'}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -2161,7 +2179,7 @@ export default function StudentRequestsPortal() {
                       </span>
                     </div>
                     <div className="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
-                      <span>متقاضی: <strong className="text-white">{selectedRequestDetail.studentName}</strong></span>
+                      <span>متقاضی: <strong className="text-white">{resolveStudentDisplayNameFromList(students, selectedRequestDetail.studentId, selectedRequestDetail.studentName)}</strong></span>
                       {selectedRequestDetail.grade && <span>({selectedRequestDetail.grade})</span>}
                       <span>•</span>
                       <span className="font-mono text-[11px]">{new Date(selectedRequestDetail.createdAt).toLocaleDateString('fa-IR')}</span>
@@ -2733,6 +2751,8 @@ export default function StudentRequestsPortal() {
                       return pDays.some(pd => normalizeWeekday(pd) === targetNormDay);
                     });
 
+                    if (isStudentUser && dayProgs.length === 0) return null;
+
                     return (
                       <div key={dayItem.dayOfWeek} className="p-3 bg-slate-50 border border-slate-200/90 rounded-2xl space-y-2">
                         <div className="flex items-center justify-between border-b border-slate-200 pb-1.5 font-black text-xs text-slate-800">
@@ -2866,7 +2886,7 @@ export default function StudentRequestsPortal() {
                   <h3 className="text-sm font-black text-slate-900">
                     {selectedRequestForReview.isLeaveRequest ? 'رسیدگی ویژه به درخواست مرخصی' : 'رسیدگی و نگارش پاسخ رسمی'}
                   </h3>
-                  <p className="text-xs text-slate-500">متقاضی: {selectedRequestForReview.studentName} ({selectedRequestForReview.grade})</p>
+                  <p className="text-xs text-slate-500">متقاضی: {resolveStudentDisplayNameFromList(students, selectedRequestForReview.studentId, selectedRequestForReview.studentName)} ({selectedRequestForReview.grade})</p>
                 </div>
                 <button onClick={() => setSelectedRequestForReview(null)} className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer">
                   <X size={18} />

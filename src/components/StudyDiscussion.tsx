@@ -46,7 +46,7 @@ import { Student, DiscussionGroup, PeriodicStudyLog, StudyStat, StudyPeriod, Pro
 import { useMentor, MENTORS } from '../context/MentorContext';
 import { useAuth } from '../context/AuthContext';
 import { exportElementToPdf } from '../lib/pdfExport';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader } from './admin/mobile/MobileModulePrimitives';
@@ -1420,9 +1420,9 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                             >
                               <div className="flex items-center gap-2 min-w-0">
                                 <div className="w-7 h-7 rounded-lg bg-indigo-600 text-white font-black text-[11px] flex items-center justify-center shrink-0">
-                                  {s.name?.[0] || 'ط'}
+                                  {formatStudentDisplayName(s, 'ط')[0] || 'ط'}
                                 </div>
-                                <span className="font-bold text-slate-800 truncate">{s.name}</span>
+                                <span className="font-bold text-slate-800 truncate">{formatStudentDisplayName(s, 'طلبه')}</span>
                               </div>
                               <span className="text-[11px] font-bold text-indigo-700 bg-indigo-100/70 px-2 py-0.5 rounded-md shrink-0">
                                 {stuHours} ساعت
@@ -1516,7 +1516,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                         <div key={student.id} className="p-2.5 bg-rose-50/60 rounded-xl border border-rose-100 flex items-center justify-between gap-2">
                           <div>
                             <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                              <span>{student.name}</span>
+                              <span>{formatStudentDisplayName(student, 'طلبه')}</span>
                               <span className="text-[9px] px-1.5 py-0.2 bg-white text-slate-600 rounded border border-rose-200">{student.grade}</span>
                             </div>
                             <span className="text-[10px] text-rose-700 font-medium truncate block mt-0.5">دروس: {progs.join('، ')}</span>
@@ -1556,7 +1556,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                         <div key={student.id} className="p-2.5 bg-amber-50/60 rounded-xl border border-amber-100 flex items-center justify-between gap-2">
                           <div>
                             <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                              <span>{student.name}</span>
+                              <span>{formatStudentDisplayName(student, 'طلبه')}</span>
                               <span className="text-[9px] px-1.5 py-0.2 bg-white text-slate-600 rounded border border-amber-200">{student.grade}</span>
                             </div>
                             <span className="text-[10px] text-amber-800 font-medium truncate block mt-0.5">دروس: {progs.join('، ')}</span>
@@ -1601,9 +1601,9 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                 onChange={(e) => setSelectedStudentForView(e.target.value)}
                 className="w-full sm:w-72 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
-                {(allStudentsList.length > 0 ? allStudentsList.filter(s => isStudentActive(s)) : students).map((s) => (
+                {(allStudentsList.length > 0 ? allStudentsList.filter(s => isStudentActive(s)) : students).slice().sort(compareStudentsByLastName).map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} ({s.grade || 'پایه ۷'})
+                    {formatStudentDisplayName(s, 'طلبه')} ({s.grade || 'پایه ۷'})
                   </option>
                 ))}
               </select>
@@ -1619,11 +1619,11 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-6">
                   <div className="flex items-center gap-4">
                     <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-700 text-white font-black text-xl flex items-center justify-center shadow-md">
-                      {selectedStudentAnalysis.student.name?.[0] || 'ط'}
+                      {formatStudentDisplayName(selectedStudentAnalysis.student, 'ط')[0] || 'ط'}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h2 className="text-xl font-black text-slate-800">{selectedStudentAnalysis.student.name}</h2>
+                        <h2 className="text-xl font-black text-slate-800">{formatStudentDisplayName(selectedStudentAnalysis.student, 'طلبه')}</h2>
                         <span className="text-xs font-bold px-2.5 py-0.5 bg-indigo-50 text-indigo-700 rounded-full border border-indigo-100">
                           {selectedStudentAnalysis.student.grade || 'پایه ۷'}
                         </span>
@@ -1681,7 +1681,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                       {selectedStudentAnalysis.totalStatus === 'equal' && `مجموع فعالیت علمی هم‌سطح با میانگین هم‌مباحثه‌ای‌ها`}
                     </h4>
                     <p className="text-xs leading-relaxed opacity-90">
-                      {selectedStudentAnalysis.student.name} دارای <strong>{selectedStudentAnalysis.studentMetrics.studyHours} ساعت مطالعه فردی</strong> و <strong>{selectedStudentAnalysis.studentMetrics.discussionHours} ساعت مباحثه درسی</strong> می‌باشد (مجموع {selectedStudentAnalysis.studentMetrics.totalHours} ساعت).
+                      {formatStudentDisplayName(selectedStudentAnalysis.student, 'طلبه')} دارای <strong>{selectedStudentAnalysis.studentMetrics.studyHours} ساعت مطالعه فردی</strong> و <strong>{selectedStudentAnalysis.studentMetrics.discussionHours} ساعت مباحثه درسی</strong> می‌باشد (مجموع {selectedStudentAnalysis.studentMetrics.totalHours} ساعت).
                       {selectedStudentAnalysis.totalStatus === 'more' && ` مجموع عملکرد علمی وی ${selectedStudentAnalysis.diffTotal} ساعت بیشتر از میانگین هم‌بحثی‌هایش است و نقشی پیشتاز در گروه‌های مباحثه ایفا می‌کند.`}
                       {selectedStudentAnalysis.totalStatus === 'less' && ` مجموع عملکرد علمی وی ${Math.abs(selectedStudentAnalysis.diffTotal)} ساعت کمتر از میانگین هم‌بحثی‌ها است. پیشنهاد می‌شود استاد ناظر انگیزه‌بخشی بیشتری جهت مباحثه فعال داشته باشد.`}
                       {selectedStudentAnalysis.totalStatus === 'equal' && ` مجموع عملکرد علمی وی کاملاً پایاپای با هم‌بحثی‌ها پیش می‌رود.`}
@@ -1693,7 +1693,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                 <div className="space-y-6 pt-2">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
                     <h3 className="text-sm font-black text-slate-800">
-                      تفکیک هم‌بحث‌های {selectedStudentAnalysis.student.name} به تفکیک عنوان گروه‌های مباحثه:
+                      تفکیک هم‌بحث‌های {formatStudentDisplayName(selectedStudentAnalysis.student, 'طلبه')} به تفکیک عنوان گروه‌های مباحثه:
                     </h3>
                     <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100 self-start sm:self-auto">
                       حضور در {selectedStudentAnalysis.studentGroups.length} گروه مباحثاتی
@@ -1762,10 +1762,10 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                                     <div className="flex items-center justify-between">
                                       <div className="flex items-center gap-2.5">
                                         <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white font-black text-xs flex items-center justify-center shrink-0">
-                                          {partner.name?.[0] || 'ط'}
+                                          {formatStudentDisplayName(partner, 'ط')[0] || 'ط'}
                                         </div>
                                         <div>
-                                          <h5 className="text-xs font-black text-slate-900">{partner.name}</h5>
+                                          <h5 className="text-xs font-black text-slate-900">{formatStudentDisplayName(partner, 'طلبه')}</h5>
                                           <span className="text-[10px] text-slate-500 font-medium">طلبه {partner.grade || 'پایه ۷'}</span>
                                         </div>
                                       </div>
@@ -1922,7 +1922,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
 
                       return (
                         <tr key={stu.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-3.5 px-4 font-black text-slate-800">{stu.name}</td>
+                          <td className="py-3.5 px-4 font-black text-slate-800">{formatStudentDisplayName(stu, 'طلبه')}</td>
                           <td className="py-3.5 px-4 font-bold text-slate-600">{stu.grade || 'پایه ۷'}</td>
                           <td className="py-3.5 px-4 text-slate-600 max-w-xs truncate">{groupTitles}</td>
                           <td className="py-3.5 px-4 font-bold text-slate-700">{m.studyHours} ساعت</td>
@@ -2412,7 +2412,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                                     }}
                                     className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
                                   />
-                                  <span className="text-xs text-slate-800">{stu.name}</span>
+                                  <span className="text-xs text-slate-800">{formatStudentDisplayName(stu, 'طلبه')}</span>
                                 </div>
                                 <span className="text-[10px] font-bold px-2 py-0.5 bg-white text-emerald-800 border border-emerald-100 rounded-md">
                                   {stu.grade || 'پایه ۷'}
@@ -2498,7 +2498,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                                         }}
                                         className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500"
                                       />
-                                      <span className="text-xs text-slate-800">{stu.name}</span>
+                                      <span className="text-xs text-slate-800">{formatStudentDisplayName(stu, 'طلبه')}</span>
                                     </div>
                                     <span className="text-[10px] font-bold px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md">
                                       {stu.grade || 'پایه ۷'}
@@ -2570,7 +2570,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                                     }}
                                     className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500"
                                   />
-                                  <span className="text-xs text-slate-800">{stu.name}</span>
+                                  <span className="text-xs text-slate-800">{formatStudentDisplayName(stu, 'طلبه')}</span>
                                 </div>
                                 <span className="text-[10px] font-bold px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md">
                                   {stu.grade || 'پایه ۷'}
@@ -2725,11 +2725,11 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                 </tr>
               </thead>
               <tbody>
-                {allStudentsList.filter(s => isStudentActive(s)).map((stu) => {
+                {allStudentsList.filter(s => isStudentActive(s)).sort(compareStudentsByLastName).map((stu) => {
                   const m = getStudentMetrics(stu.id);
                   return (
                     <tr key={stu.id}>
-                      <td className="p-2 border border-slate-300 font-bold">{stu.name}</td>
+                      <td className="p-2 border border-slate-300 font-bold">{formatStudentDisplayName(stu, 'طلبه')}</td>
                       <td className="p-2 border border-slate-300">{stu.grade || 'پایه ۷'}</td>
                       <td className="p-2 border border-slate-300">{m.studyHours} ساعت</td>
                       <td className="p-2 border border-slate-300">{m.discussionHours} ساعت</td>
@@ -2810,13 +2810,13 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                       </thead>
                       <tbody>
                         {activeGroupStudents.map((stu, sIdx) => {
-                          const otherInternal = activeGroupStudents.filter(m => m.id !== stu.id).map(m => m.name);
+                          const otherInternal = activeGroupStudents.filter(m => m.id !== stu.id).map(m => formatStudentDisplayName(m, 'طلبه'));
                           const allCoPartners = [...otherInternal, ...externalNames];
 
                           return (
                             <tr key={stu.id} className="hover:bg-slate-50">
                               <td className="p-2 border border-slate-300 text-center font-bold">{sIdx + 1}</td>
-                              <td className="p-2 border border-slate-300 font-black text-slate-900">{stu.name}</td>
+                              <td className="p-2 border border-slate-300 font-black text-slate-900">{formatStudentDisplayName(stu, 'طلبه')}</td>
                               <td className="p-2 border border-slate-300">{stu.grade || 'پایه ۷'}</td>
                               <td className="p-2 border border-slate-300 text-indigo-700 font-bold">عضو اصلی (طلبه)</td>
                               <td className="p-2 border border-slate-300 font-medium text-slate-700">
@@ -2827,7 +2827,7 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                         })}
 
                         {externalNames.map((extName, extIdx) => {
-                          const internalNames = activeGroupStudents.map(m => m.name);
+                          const internalNames = activeGroupStudents.map(m => formatStudentDisplayName(m, 'طلبه'));
                           const otherExternal = externalNames.filter((_, idx) => idx !== extIdx);
                           const allCoPartners = [...internalNames, ...otherExternal];
 
@@ -2874,13 +2874,14 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
               <tbody>
                 {allStudentsList
                   .filter(s => isStudentActive(s))
+                  .sort(compareStudentsByLastName)
                   .map((stu, sIdx) => {
                     const studentGroups = groups.filter(g => g.memberStudentIds.includes(stu.id));
 
                     return (
                       <tr key={stu.id} className={sIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}>
                         <td className="p-2 border border-slate-300 text-center font-bold">{sIdx + 1}</td>
-                        <td className="p-2 border border-slate-300 font-black text-indigo-950">{stu.name}</td>
+                        <td className="p-2 border border-slate-300 font-black text-indigo-950">{formatStudentDisplayName(stu, 'طلبه')}</td>
                         <td className="p-2 border border-slate-300">{stu.grade || 'پایه ۷'}</td>
                         <td className="p-2 border border-slate-300">
                           {studentGroups.length === 0 ? (
@@ -2890,7 +2891,8 @@ export default function StudyDiscussion({ initialStudentId }: StudyDiscussionPro
                               {studentGroups.map((g) => {
                                 const activePartners = allStudentsList
                                   .filter(m => g.memberStudentIds.includes(m.id) && m.id !== stu.id && isStudentActive(m))
-                                  .map(m => m.name);
+                                  .sort(compareStudentsByLastName)
+                                  .map(m => formatStudentDisplayName(m, 'طلبه'));
                                 const extPartners = g.externalMembers || [];
                                 const allPartners = [...activePartners, ...extPartners];
 

@@ -57,7 +57,7 @@ import {
   dateToShamsi,
   normalizeShamsiDateStr
 } from '../lib/jalali';
-import { cn, getProgramDays, getProgramRoomsSummary } from '../lib/utils';
+import { cn, getProgramDays, getProgramRoomsSummary, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { 
   normalizeTeacherName, 
   findMatchingTeacher, 
@@ -514,7 +514,7 @@ export default function TeacherPortal() {
       const ids = new Set(prog.studentIds.map(id => String(id)));
       const direct = activeStudents.filter(s => ids.has(String(s.id)));
       if (direct.length > 0) {
-        return direct.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
+        return direct.sort(compareStudentsByLastName);
       }
     }
 
@@ -525,7 +525,7 @@ export default function TeacherPortal() {
       const ids = new Set(courseEnrollments.map(e => String(e.studentId)));
       const direct = activeStudents.filter(s => ids.has(String(s.id)));
       if (direct.length > 0) {
-        return direct.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
+        return direct.sort(compareStudentsByLastName);
       }
     }
 
@@ -535,7 +535,7 @@ export default function TeacherPortal() {
         isGradeMatch(s.grade, prog.grade)
       );
       if (gradeStudents.length > 0) {
-        return gradeStudents.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
+        return gradeStudents.sort(compareStudentsByLastName);
       }
     }
 
@@ -550,7 +550,7 @@ export default function TeacherPortal() {
       if (title.includes(g)) {
         const found = activeStudents.filter(s => isGradeMatch(s.grade, g));
         if (found.length > 0) {
-          return found.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
+          return found.sort(compareStudentsByLastName);
         }
       }
     }
@@ -917,7 +917,7 @@ export default function TeacherPortal() {
       emitSaveConfirmation({
         variant: 'success',
         title: 'یادداشت ارزیابی استاد ثبت شد',
-        message: `بازخورد مشاوره‌ای برای «${studentName}» با موفقیت ذخیره گردید.`
+        message: `بازخورد مشاوره‌ای برای «${formatStudentDisplayName(studentName)}» با موفقیت ذخیره گردید.`
       });
       setTimeout(() => setFeedbackSavedStudentId(null), 1500);
     }
@@ -1463,13 +1463,13 @@ export default function TeacherPortal() {
                             <div className="flex items-center gap-2.5">
                               <StudentAvatar
                                 photoUrl={student.photoUrl || (student as any).photo}
-                                name={student.name}
+                                name={formatStudentDisplayName(student)}
                                 className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-700 font-black text-sm border border-indigo-100"
-                                fallback={student.name?.[0] || 'ط'}
+                                fallback={formatStudentDisplayName(student, 'ط')[0] || 'ط'}
                               />
                               <div>
                                 <h4 className="text-sm font-black text-slate-900">
-                                  {student.name}
+                                  {formatStudentDisplayName(student)}
                                 </h4>
                                 <div className="text-[11px] text-slate-400 font-mono">
                                   {student.nationalId || student.studentCode || student.grade || 'دانش‌پژوه'}

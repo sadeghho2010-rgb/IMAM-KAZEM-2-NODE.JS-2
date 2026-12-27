@@ -17,7 +17,7 @@ import {
   ChevronLeft,
   BookOpen
 } from 'lucide-react';
-import { cn, getProgramDays } from '../../lib/utils';
+import { cn, getProgramDays, formatStudentDisplayName, compareStudentsByLastName } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import { emitSaveConfirmation } from '../../lib/saveFeedback';
 import { useAuth } from '../../context/AuthContext';
@@ -375,7 +375,7 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
       }
     }
 
-    return result.sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'fa'));
+    return result.sort((a, b) => compareStudentsByLastName(a, b));
   }, [currentProgram, students, enrollments]);
 
   // Load existing session log for the selected program and date
@@ -610,7 +610,12 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
         if (specifiedCount > 0 && unspecifiedList.length > 0) {
           setUnspecifiedWarning({
             count: unspecifiedList.length,
-            names: unspecifiedList.map(s => String(s.studentName || 'طلبه').trim()).filter(Boolean),
+            names: unspecifiedList
+              .map(s => {
+                const stObj = classStudents.find(cs => String(cs.id) === String(s.studentId));
+                return formatStudentDisplayName(stObj || s.studentName, 'طلبه');
+              })
+              .filter(Boolean),
             programTitle: currentProgram.title,
             date: selectedDate
           });
@@ -993,13 +998,13 @@ export const RepresentativeQuickAttendanceView: React.FC<RepresentativeQuickAtte
                           </span>
                           <StudentAvatar
                             photoUrl={st.photoUrl || (st as any).photo}
-                            name={st.name}
+                            name={formatStudentDisplayName(st, 'طلبه')}
                             className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 font-black text-xs border border-indigo-100"
-                            fallback={(st.name || 'ط').charAt(0)}
+                            fallback={(formatStudentDisplayName(st, 'ط') || 'ط').charAt(0)}
                           />
                           <div>
                             <h4 className="text-xs sm:text-sm font-black text-slate-900">
-                              {st.name}
+                              {formatStudentDisplayName(st, 'طلبه')}
                             </h4>
                             <p className="text-[10px] text-slate-400 font-mono mt-0.5">
                               کد طلبی: {st.studentCode || st.nationalId || '---'} {st.grade ? `(${st.grade})` : ''}

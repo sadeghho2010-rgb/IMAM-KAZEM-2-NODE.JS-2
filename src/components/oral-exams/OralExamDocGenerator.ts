@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { OralExamPeriod, OralExamStudentRecord, Student, ScopeBook } from '../../types';
+import { formatStudentDisplayName, compareStudentsByLastName } from '../../lib/utils';
 
 // Helper for Persian Digits
 export const toPersianDigits = (num: number | string | undefined | null): string => {
@@ -20,10 +21,11 @@ export const exportBulletinBoardExcel = (
 
   const rows = sortedRecords.map((rec, idx) => {
     const student = studentsMap.get(rec.studentId);
+    const displayName = formatStudentDisplayName(student || rec.studentName, '-');
     return {
       'ردیف': idx + 1,
       'ساعت امتحان': rec.examTime || 'اعلام خواهد شد',
-      'نام و نام خانوادگی طلبه': rec.studentName || student?.name || '-',
+      'نام خانوادگی و نام طلبه': displayName,
       'پایه تحصیلی': rec.grade || student?.grade || period.grade || '-',
       'شماره تماس': rec.phone || student?.phone || '-',
       'استاد ممتحن فقه': rec.fiqhExaminerTeacherName || '-',
@@ -47,10 +49,10 @@ export const exportPeriodResultsExcel = (
   period: OralExamPeriod,
   records: OralExamStudentRecord[]
 ) => {
-  const rows = records.map((rec, idx) => {
+  const rows = [...records].sort((a, b) => compareStudentsByLastName(a.studentName, b.studentName)).map((rec, idx) => {
     return {
       'ردیف': idx + 1,
-      'نام و نام خانوادگی طلبه': rec.studentName,
+      'نام خانوادگی و نام طلبه': formatStudentDisplayName(rec.studentName, '-'),
       'پایه': rec.grade || period.grade,
       'ساعت امتحان': rec.examTime || '-',
       'استاد فقه': rec.fiqhExaminerTeacherName || '-',
@@ -126,13 +128,13 @@ export const exportOralExamA5WordDoc = (
         <table style="width: 100%; border: 1px solid #cbd5e1; border-collapse: collapse; margin-bottom: 15px; background-color: #f8fafc;">
           <tr>
             <td style="width: 90px; text-align: center; padding: 10px; border-left: 1px solid #cbd5e1; vertical-align: middle;">
-              ${photoUrl ? `<img src="${escapeHtmlAttr(photoUrl)}" style="width: 75px; height: 95px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 4px;" alt="${escapeHtmlAttr(rec.studentName || 'عکس طلبه')}" />` 
+              ${photoUrl ? `<img src="${escapeHtmlAttr(photoUrl)}" style="width: 75px; height: 95px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 4px;" alt="${escapeHtmlAttr(formatStudentDisplayName(student || rec.studentName, 'عکس طلبه'))}" />` 
                          : `<div style="width: 75px; height: 95px; border: 1px dashed #94a3b8; line-height: 95px; font-size: 11px; color: #94a3b8; text-align: center; background-color: #fff;">محل عکس</div>`}
             </td>
             <td style="padding: 10px 15px; vertical-align: middle;">
               <table style="width: 100%; font-size: 12px; line-height: 1.8;">
                 <tr>
-                  <td style="width: 50%;"><b>نام و نام خانوادگی:</b> <span style="font-size: 14px; font-weight: bold; color: #0f172a;">${rec.studentName}</span></td>
+                  <td style="width: 50%;"><b>نام خانوادگی و نام:</b> <span style="font-size: 14px; font-weight: bold; color: #0f172a;">${escapeHtmlAttr(formatStudentDisplayName(student || rec.studentName, '-'))}</span></td>
                   <td style="width: 50%;"><b>پایه تحصیلی:</b> <span style="color: #0f172a; font-weight: bold;">${grade}</span></td>
                 </tr>
                 <tr>

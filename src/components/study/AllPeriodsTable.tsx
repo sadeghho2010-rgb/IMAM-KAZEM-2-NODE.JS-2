@@ -25,7 +25,7 @@ import AllPeriodsPDFModal from './AllPeriodsPDFModal';
 import { useMentor } from '../../context/MentorContext';
 import { useAuth } from '../../context/AuthContext';
 import { localDb } from '../../lib/localDb';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface AllPeriodsTableProps {
@@ -113,7 +113,9 @@ export default function AllPeriodsTable({
   const uniqueGrades = getAllSystemGrades(students);
 
   const filteredStudents = students.filter(s => {
-    const matchSearch = s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    const q = searchTerm.toLowerCase();
+    const matchSearch = s.name.toLowerCase().includes(q) ||
+      formatStudentDisplayName(s, '').toLowerCase().includes(q) ||
       (s.nationalId && s.nationalId.includes(searchTerm));
     const matchGrade = gradeFilter === 'ALL' || normalizeGradeLabel(s.grade) === gradeFilter;
     return matchSearch && matchGrade;
@@ -356,7 +358,7 @@ export default function AllPeriodsTable({
                     <div className="flex items-center gap-2 group">
                       {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0" />}
                       <span className="underline decoration-dotted decoration-indigo-300 underline-offset-4 group-hover:decoration-indigo-600">
-                        {item.student.name}
+                        {formatStudentDisplayName(item.student, 'طلبه')}
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-600 text-[10px] font-black opacity-80 group-hover:opacity-100 group-hover:bg-indigo-600 group-hover:text-white transition-all">
                         ریز دروس
@@ -519,9 +521,9 @@ export default function AllPeriodsTable({
                       {item.student.phoneNumber ? (
                         <button
                           type="button"
-                          onClick={() => handleCopyPhone(item.student.name, item.student.phoneNumber!, item.student.id)}
+                          onClick={() => handleCopyPhone(formatStudentDisplayName(item.student, 'طلبه'), item.student.phoneNumber!, item.student.id)}
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/90 rounded-xl transition-all cursor-pointer shadow-2xs"
-                          title={`کپی شماره تماس ${item.student.name} (${item.student.phoneNumber})`}
+                          title={`کپی شماره تماس ${formatStudentDisplayName(item.student, 'طلبه')} (${item.student.phoneNumber})`}
                         >
                           {copiedPhoneId === item.student.id ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
                           <span className="font-mono">{item.student.phoneNumber}</span>

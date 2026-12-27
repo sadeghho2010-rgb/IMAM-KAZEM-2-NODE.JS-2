@@ -28,7 +28,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { localDb } from '../../lib/localDb';
 import { Student } from '../../types';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../../lib/utils';
 import { useIsAdminMobile } from '../admin/mobile/AdminMobileContext';
 import {
   MobileSectionHeader,
@@ -513,7 +513,7 @@ export default function StudentAccessManagement() {
 
     await persistConfig(
       nextConfig,
-      `بخش «${sectionTitle}» برای طلبه «${student.name}» در حالت «${stateLabel}» قرار گرفت.`
+      `بخش «${sectionTitle}» برای طلبه «${formatStudentDisplayName(student, 'طلبه')}» در حالت «${stateLabel}» قرار گرفت.`
     );
   };
 
@@ -530,7 +530,7 @@ export default function StudentAccessManagement() {
     };
     await persistConfig(
       nextConfig,
-      `تمامی تنظیمات اختصاصی طلبه «${student.name}» به حالت پیش‌فرض عمومی بازنشانی شد.`
+      `تمامی تنظیمات اختصاصی طلبه «${formatStudentDisplayName(student, 'طلبه')}» به حالت پیش‌فرض عمومی بازنشانی شد.`
     );
   };
 
@@ -539,13 +539,13 @@ export default function StudentAccessManagement() {
       if (gradeFilter !== 'all' && s.grade !== gradeFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
-        const nameMatch = (s.name || '').toLowerCase().includes(q);
+        const nameMatch = (s.name || '').toLowerCase().includes(q) || formatStudentDisplayName(s, '').toLowerCase().includes(q);
         const natMatch = (s.nationalId || '').toLowerCase().includes(q);
         const codeMatch = (s.studentCode || '').toLowerCase().includes(q);
         if (!nameMatch && !natMatch && !codeMatch) return false;
       }
       return true;
-    });
+    }).sort(compareStudentsByLastName);
   }, [students, gradeFilter, searchQuery]);
 
   const uniqueGrades = useMemo(() => {
@@ -1055,7 +1055,7 @@ export default function StudentAccessManagement() {
                       )}
                     >
                       <div className="min-w-0">
-                        <div className="font-black text-xs sm:text-sm truncate">{st.name}</div>
+                        <div className="font-black text-xs sm:text-sm truncate">{formatStudentDisplayName(st, 'طلبه')}</div>
                         <div
                           className={cn(
                             'text-[11px] font-medium mt-0.5 flex items-center gap-2',
@@ -1101,7 +1101,7 @@ export default function StudentAccessManagement() {
                       <span>تنظیمات دسترسی اختصاصی طلبه</span>
                     </div>
                     <h3 className="text-lg font-black text-slate-900">
-                      {selectedStudent.name}{' '}
+                      {formatStudentDisplayName(selectedStudent, 'طلبه')}{' '}
                       <span className="text-xs font-bold text-slate-500">
                         ({selectedStudent.grade || 'پایه عمومی'} • کد ملی: {selectedStudent.nationalId || '---'})
                       </span>

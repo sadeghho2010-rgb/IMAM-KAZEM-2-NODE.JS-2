@@ -187,4 +187,169 @@ export function formatGradeLabel(val?: string | number | null): string {
   return String(val).trim();
 }
 
+const PERSIAN_SURNAME_PREFIXES = new Set([
+  'آل', 'بن', 'بنی', 'پور', 'میر', 'سادات', 'عبد'
+]);
 
+const PERSIAN_SURNAME_SUFFIXES = new Set([
+  'نژاد', 'زاده', 'پور', 'نیا', 'آبادی', 'آباد', 'فر', 'فرد', 'مقدم', 'منش',
+  'دوست', 'خواه', 'بیگی', 'خانی', 'تبار', 'ثانی', 'نسب', 'بخش', 'زاد',
+  'پناه', 'سیرت', 'شعار', 'صفت', 'الدین', 'الله'
+]);
+
+const PLACEHOLDER_STUDENT_NAMES = new Set([
+  '', 'نامشخص', 'طلبه', 'طلبه گرامی', 'ناشناس', '---', '-'
+]);
+
+function normalizeFaNameSortText(str: string): string {
+  return str
+    .replace(/\u200c/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/ة/g, 'ه')
+    .replace(/أ|إ|آ/g, 'ا')
+    .trim();
+}
+
+export interface StudentNameLike {
+  name?: string | null;
+  fullName?: string | null;
+  studentName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+}
+
+/**
+ * Split a student's raw stored name into { firstName, lastName, suffix } without mutating storage.
+ * Explicit firstName/lastName fields always take precedence when both are present.
+ */
+export function splitStudentNameParts(
+  input?: StudentNameLike | string | null
+): { firstName: string; lastName: string; suffix: string } {
+  if (!input) return { firstName: '', lastName: '', suffix: '' };
+
+  if (typeof input === 'object') {
+    const fn = String(input.firstName || '').trim();
+    const ln = String(input.lastName || '').trim();
+    if (ln && fn) {
+      return { firstName: fn, lastName: ln, suffix: '' };
+    }
+    const rawFallback = String(input.name || input.fullName || input.studentName || '').trim();
+    if (!rawFallback) {
+      return { firstName: fn, lastName: ln, suffix: '' };
+    }
+    const split = splitStudentNameParts(rawFallback);
+    if (ln && !split.lastName) {
+      return { firstName: fn || split.firstName, lastName: ln, suffix: split.suffix };
+    }
+    if (fn && !split.firstName) {
+      return { firstName: fn, lastName: ln || split.lastName, suffix: split.suffix };
+    }
+    return split;
+  }
+
+  let raw = String(input).trim().replace(/\s+/g, ' ');
+  if (!raw || PLACEHOLDER_STUDENT_NAMES.has(raw)) {
+    return { firstName: raw, lastName: '', suffix: '' };
+  }
+
+  let suffix = '';
+  const parenMatch = raw.match(/^(.*?)\s*(\([^()]*\))\s*$/);
+  if (parenMatch && parenMatch[1].trim()) {
+    raw = parenMatch[1].trim();
+    suffix = ` ${parenMatch[2].trim()}`;
+  }
+
+  const parts = raw.split(' ').filter(Boolean);
+  if (parts.length <= 1) {
+    return { firstName: raw, lastName: '', suffix };
+  }
+  if (parts.length === 2) {
+    return { firstName: parts[0], lastName: parts[1], suffix };
+  }
+
+  const lastWord = parts[parts.length - 1];
+  const prevWord = parts[parts.length - 2];
+  const prevNorm = normalizeFaNameSortText(prevWord);
+  const lastNorm = normalizeFaNameSortText(lastWord);
+
+  if (PERSIAN_SURNAME_SUFFIXES.has(lastNorm) || PERSIAN_SURNAME_PREFIXES.has(prevNorm)) {
+    return {
+      firstName: parts.slice(0, -2).join(' '),
+      lastName: `${prevWord} ${lastWord}`,
+      suffix
+    };
+  }
+
+  return {
+    firstName: parts.slice(0, -1).join(' '),
+    lastName: lastWord,
+    suffix
+  };
+}
+
+/**
+ * Format a student's name for UI display and exports as "نام‌خانوادگی نام" (e.g. "اسدی ابوالفضل").
+ * Never mutates stored records.
+ */
+export function formatStudentDisplayName(
+  input?: StudentNameLike | string | null,
+  fallback = ''
+): string {
+  if (!input) return fallback;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) return fallback;
+    if (PLACEHOLDER_STUDENT_NAMES.has(trimmed)) return trimmed;
+    const { firstName, lastName, suffix } = splitStudentNameParts(trimmed);
+    const core = lastName && firstName ? `${lastName} ${firstName}` : (lastName || firstName || trimmed);
+    return `${core}${suffix}`;
+  }
+  const { firstName, lastName, suffix } = splitStudentNameParts(input);
+  if (lastName && firstName) return `${lastName} ${firstName}${suffix}`;
+  const single = lastName || firstName || String(input.name || input.fullName || input.studentName || '').trim();
+  return single ? `${single}${suffix}` : fallback;
+}
+
+/**
+ * Sort comparator for students by Persian alphabetical order: lastName first, then firstName.
+ */
+export function compareStudentsByLastName(
+  a?: StudentNameLike | string | null,
+  b?: StudentNameLike | string | null
+): number {
+  const pa = splitStudentNameParts(a);
+  const pb = splitStudentNameParts(b);
+  const keyA = `${pa.lastName || pa.firstName} ${pa.firstName}`.trim();
+  const keyB = `${pb.lastName || pb.firstName} ${pb.firstName}`.trim();
+  return normalizeFaNameSortText(keyA).localeCompare(normalizeFaNameSortText(keyB), 'fa', { sensitivity: 'base' });
+}
+
+/**
+ * Resolve a student's surname-first display name from an authoritative Student list when available.
+ */
+export function resolveStudentDisplayNameFromList(
+  students: ReadonlyArray<any> | null | undefined,
+  studentId?: string | null,
+  fallbackName?: string | null,
+  defaultFallback = 'طلبه'
+): string {
+  const cleanId = String(studentId || '').trim();
+  if (cleanId && Array.isArray(students)) {
+    const matched = students.find(
+      (s: any) =>
+        s &&
+        (String(s.id || '').trim() === cleanId ||
+          String(s.studentCode || '').trim() === cleanId ||
+          String(s.nationalId || '').trim() === cleanId)
+    );
+    if (matched) {
+      return formatStudentDisplayName(matched, defaultFallback);
+    }
+  }
+  if (fallbackName && String(fallbackName).trim()) {
+    return formatStudentDisplayName(String(fallbackName), defaultFallback);
+  }
+  return defaultFallback;
+}

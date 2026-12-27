@@ -34,7 +34,7 @@ import {
   Enrollment
 } from '../../types';
 import { localDb } from '../../lib/localDb';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../../lib/utils';
 import { toEnglishDigits } from '../../lib/jalali';
 import DashboardAnalytics from './DashboardAnalytics';
 import PeriodAnalytics from './PeriodAnalytics';
@@ -358,12 +358,12 @@ export default function StudyChartsAndAnalyticsSection({
       }
       if (tableSearchQuery.trim()) {
         const q = tableSearchQuery.trim().toLowerCase();
-        if (!(s.name || '').toLowerCase().includes(q) && !(s.nationalId || '').includes(q)) {
+        if (!(s.name || '').toLowerCase().includes(q) && !formatStudentDisplayName(s, '').toLowerCase().includes(q) && !(s.nationalId || '').includes(q)) {
           return false;
         }
       }
       return true;
-    });
+    }).sort(compareStudentsByLastName);
 
     return filteredSt.map(st => {
       const enrolledCourses = getStudentCoreCourses(st, programs, enrollments);
@@ -649,7 +649,7 @@ export default function StudyChartsAndAnalyticsSection({
                           className="w-2.5 h-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: color }}
                         />
-                        <span>{st.name}</span>
+                        <span>{formatStudentDisplayName(st, 'طلبه')}</span>
                       </button>
                     );
                   })}
@@ -822,7 +822,7 @@ export default function StudyChartsAndAnalyticsSection({
                           key={st.id}
                           type="monotone"
                           dataKey={st.name}
-                          name={st.name}
+                          name={formatStudentDisplayName(st, 'طلبه')}
                           stroke={STUDENT_LINE_COLORS[idx % STUDENT_LINE_COLORS.length]}
                           strokeWidth={3}
                           dot={{ r: 4.5 }}
@@ -945,7 +945,7 @@ export default function StudyChartsAndAnalyticsSection({
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="font-black text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-2">
-                        <span>{row.student.name}</span>
+                        <span>{formatStudentDisplayName(row.student, 'طلبه')}</span>
                       </div>
                     </td>
                     <td className="py-3.5 px-4 text-center">

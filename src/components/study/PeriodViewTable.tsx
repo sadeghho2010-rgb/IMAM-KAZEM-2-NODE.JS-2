@@ -40,7 +40,7 @@ import {
   buildStudentCandidateIds
 } from './studyUtils';
 import { localDb } from '../../lib/localDb';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 import { useAuth } from '../../context/AuthContext';
 
 export type TableDisplayMode = 
@@ -270,7 +270,7 @@ export default function PeriodViewTable({
       };
 
       await localDb.addDoc('workflow_items', newWfItem);
-      alert(`درخواست صدور ${warningStatus.shortBadge} برای ${student.name} جهت تایید به بخش «جریان کار» ارسال گردید.`);
+      alert(`درخواست صدور ${warningStatus.shortBadge} برای ${formatStudentDisplayName(student, 'طلبه')} جهت تایید به بخش «جریان کار» ارسال گردید.`);
     } catch (err) {
       console.error("Error registering warning workflow item:", err);
       alert("خطا در ثبت اخطار در جریان کار");
@@ -428,7 +428,8 @@ export default function PeriodViewTable({
   // Filter students based on search, grade, and warning filter
   const filteredRows = useMemo(() => {
     return studentRows.filter(r => {
-      const matchSearch = r.student.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+      const matchSearch = r.student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        formatStudentDisplayName(r.student, '').toLowerCase().includes(searchTerm.toLowerCase()) || 
         (r.student.nationalId && r.student.nationalId.includes(searchTerm));
       const matchGrade = gradeFilter === 'ALL' || normalizeGradeLabel(r.student.grade) === gradeFilter;
 
@@ -517,7 +518,7 @@ export default function PeriodViewTable({
       rowsToExport.forEach((r, idx) => {
         const rowVals: string[] = [
           (idx + 1).toString(),
-          `"${r.student.name.replace(/"/g, '""')}"`,
+          `"${formatStudentDisplayName(r.student, '').replace(/"/g, '""')}"`,
           `"${r.student.grade || '---'}"`
         ];
 
@@ -1069,7 +1070,7 @@ export default function PeriodViewTable({
                       <div className="flex items-center gap-2 group">
                         {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0" />}
                         <span className="underline decoration-dotted decoration-indigo-300 underline-offset-4 group-hover:decoration-indigo-600">
-                          {student.name}
+                          {formatStudentDisplayName(student, 'طلبه')}
                         </span>
                         <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-600 text-[10px] font-black opacity-80 group-hover:opacity-100 group-hover:bg-indigo-600 group-hover:text-white transition-all">
                           ریز دروس
@@ -1358,9 +1359,9 @@ export default function PeriodViewTable({
                         {student.phoneNumber ? (
                           <button
                             type="button"
-                            onClick={() => handleCopyPhone(student.name, student.phoneNumber!, student.id)}
+                            onClick={() => handleCopyPhone(formatStudentDisplayName(student, 'طلبه'), student.phoneNumber!, student.id)}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/90 rounded-xl transition-all cursor-pointer shadow-2xs"
-                            title={`کپی شماره تماس ${student.name} (${student.phoneNumber})`}
+                            title={`کپی شماره تماس ${formatStudentDisplayName(student, 'طلبه')} (${student.phoneNumber})`}
                           >
                             {copiedPhoneId === student.id ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
                             <span className="font-mono">{student.phoneNumber}</span>

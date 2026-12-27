@@ -33,7 +33,7 @@ import { Student, Program, Enrollment, CustomStudentSchedule, Teacher } from '..
 import { localDb } from '../lib/localDb';
 import { useMentor, getStudentMentorKey } from '../context/MentorContext';
 import { useAuth } from '../context/AuthContext';
-import { cn, WEEK_DAYS, getProgramDays, getProgramRoomForDay, getProgramRoomsSummary } from '../lib/utils';
+import { cn, WEEK_DAYS, getProgramDays, getProgramRoomForDay, getProgramRoomsSummary, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { exportElementToPdf } from '../lib/pdfExport';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
@@ -217,11 +217,14 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
     }
 
     return filterStudents(students, true).filter(s => {
-      const matchesSearch = s.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+      const q = searchTerm.toLowerCase();
+      const matchesSearch = !q ||
+                            s.name.toLowerCase().includes(q) ||
+                            formatStudentDisplayName(s).toLowerCase().includes(q) ||
                             (s.nationalId && s.nationalId.includes(searchTerm));
       const matchesGrade = isStudentGradeMatch(s.grade, gradeFilter);
       return matchesSearch && matchesGrade;
-    });
+    }).sort(compareStudentsByLastName);
   }, [students, isLevel3Student, currentUser, filterStudents, searchTerm, gradeFilter]);
 
   const selectedStudent = isLevel3Student 
@@ -338,7 +341,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
 
     const data = [
       ["برنامه هفتگی و برنامه‌های آموزشی طلبه"],
-      ["نام و نام خانوادگی", selectedStudent.name],
+      ["نام خانوادگی و نام", formatStudentDisplayName(selectedStudent)],
       ["پایه تحصیلی", `پایه ${selectedStudent.grade || '---'}`],
       ["کد ملی", selectedStudent.nationalId || '---'],
       ["شماره تماس", selectedStudent.phoneNumber || '---'],
@@ -376,9 +379,9 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
     const ws = XLSX.utils.aoa_to_sheet(data);
     ws['!cols'] = [{ wch: 15 }, { wch: 25 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 20 }, { wch: 25 }];
     const wb = XLSX.utils.book_new();
-    const sheetName = selectedStudent.name.replace(/[\\/*?:[\]]/g, '_').slice(0, 25) || 'برنامه_طلبه';
+    const sheetName = formatStudentDisplayName(selectedStudent).replace(/[\\/*?:[\]]/g, '_').slice(0, 25) || 'برنامه_طلبه';
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
-    XLSX.writeFile(wb, `برنامه_هفتگی_${selectedStudent.name.replace(/\s+/g, '_')}_${new Date().toLocaleDateString('fa-IR-u-nu-latn').replace(/\//g, '-')}.xlsx`);
+    XLSX.writeFile(wb, `برنامه_هفتگی_${formatStudentDisplayName(selectedStudent).replace(/\s+/g, '_')}_${new Date().toLocaleDateString('fa-IR-u-nu-latn').replace(/\//g, '-')}.xlsx`);
   };
 
   // Export Master Workbook of ALL Students' Schedules to Excel
@@ -409,7 +412,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
 
       summaryData.push([
         (idx + 1).toString(),
-        st.name,
+        formatStudentDisplayName(st),
         `پایه ${st.grade || '---'}`,
         stProgs.length.toString(),
         mains,
@@ -431,7 +434,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
     try {
       await exportElementToPdf({
         element: studentSchedulePrintRef.current,
-        filename: `برنامه_هفتگی_${selectedStudent.name.replace(/\s+/g, '_')}_${new Date().toLocaleDateString('fa-IR-u-nu-latn').replace(/\//g, '-')}.pdf`,
+        filename: `برنامه_هفتگی_${formatStudentDisplayName(selectedStudent).replace(/\s+/g, '_')}_${new Date().toLocaleDateString('fa-IR-u-nu-latn').replace(/\//g, '-')}.pdf`,
         orientation: 'portrait',
         marginMM: 8
       });
@@ -462,7 +465,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
           subtitle="مشاهده برنامه هفتگی، کلاس‌ها و ساعات حضور طلبه"
           icon={<CalendarDays size={20} />}
           variant="indigo"
-          badgeText={selectedStudent ? selectedStudent.name : undefined}
+          badgeText={selectedStudent ? formatStudentDisplayName(selectedStudent) : undefined}
           primaryAction={
             selectedStudent
               ? {
@@ -579,7 +582,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
                 <div className="min-w-0">
                   <span className="text-[10px] font-bold text-slate-400 block">طلبه انتخاب‌شده</span>
                   <span className="text-xs font-black text-slate-900 truncate block">
-                    {selectedStudent ? `${selectedStudent.name} (پایه ${selectedStudent.grade || '—'})` : 'انتخاب طلبه'}
+                    {selectedStudent ? `${formatStudentDisplayName(selectedStudent)} (پایه ${selectedStudent.grade || '—'})` : 'انتخاب طلبه'}
                   </span>
                 </div>
               </div>
@@ -628,7 +631,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
                         )}
                       >
                         <div className="min-w-0">
-                          <p className="text-xs font-black truncate">{student.name}</p>
+                          <p className="text-xs font-black truncate">{formatStudentDisplayName(student)}</p>
                           <p className={cn("text-[10px]", isSelected ? "text-indigo-100" : "text-slate-500")}>
                             پایه {student.grade || '---'}
                           </p>
@@ -714,10 +717,10 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
                         "w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0",
                         isSelected ? "bg-white/20 text-white" : "bg-indigo-50 text-indigo-700"
                       )}>
-                        {student.name.split(' ')[0]?.[0] || 'ط'}
+                        {formatStudentDisplayName(student, 'ط')[0] || 'ط'}
                       </div>
                       <div className="truncate">
-                        <p className="text-xs font-black truncate">{student.name}</p>
+                        <p className="text-xs font-black truncate">{formatStudentDisplayName(student)}</p>
                         <p className={cn("text-[10px] font-medium", isSelected ? "text-indigo-100" : "text-slate-400")}>
                           پایه {student.grade || '---'}
                         </p>
@@ -756,7 +759,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="text-xl font-black text-white">{selectedStudent.name}</h3>
+                        <h3 className="text-xl font-black text-white">{formatStudentDisplayName(selectedStudent)}</h3>
                         <span className="text-xs font-bold px-2.5 py-0.5 bg-indigo-800 text-indigo-100 rounded-lg border border-indigo-600">
                           پایه {selectedStudent.grade || '---'}
                         </span>
@@ -1389,7 +1392,7 @@ export default function StudentSchedule({ initialStudentId }: StudentSchedulePro
             {/* Student Specifications Table */}
             <div className="bg-indigo-50/80 p-4 rounded-xl border border-indigo-200 space-y-2 text-xs">
               <div className="grid grid-cols-2 gap-3">
-                <div><b>نام و نام خانوادگی طلبه:</b> <span className="text-indigo-950 font-black">{selectedStudent.name}</span></div>
+                <div><b>نام خانوادگی و نام طلبه:</b> <span className="text-indigo-950 font-black">{formatStudentDisplayName(selectedStudent)}</span></div>
                 <div><b>پایه تحصیلی:</b> <span className="text-indigo-900 font-bold">پایه {selectedStudent.grade || '---'}</span></div>
                 <div><b>کد ملی:</b> <span>{selectedStudent.nationalId || '---'}</span></div>
                 <div><b>شماره تماس:</b> <span>{selectedStudent.phoneNumber || '---'}</span></div>

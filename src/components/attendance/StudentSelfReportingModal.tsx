@@ -19,7 +19,7 @@ import { Program, AttendanceSessionLog, StudentAttendanceDetail, AttendanceStatu
 import { localDb } from '../../lib/localDb';
 import { emitSaveConfirmation } from '../../lib/saveFeedback';
 import { getTodayShamsi, getShamsiDayOfWeek, toEnglishDigits, getConsolidatedSessionLog } from '../../lib/jalali';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 import { isProgramActiveAndValid, isStudentEnrolledInProgram, buildStudentCandidateIds } from '../study/studyUtils';
 
 interface StudentSelfReportingModalProps {
@@ -288,7 +288,7 @@ export const StudentSelfReportingModal: React.FC<StudentSelfReportingModalProps>
                   </span>
                 </div>
                 <p className="text-[11px] text-emerald-100/90 mt-0.5">
-                  {studentName} {studentGrade && `• ${studentGrade}`}
+                  {formatStudentDisplayName(studentObj || studentName, 'طلبه گرامی')} {studentGrade && `• ${studentGrade}`}
                 </p>
               </div>
             </div>

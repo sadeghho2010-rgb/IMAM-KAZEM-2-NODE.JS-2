@@ -14,7 +14,7 @@ import {
 import { Student, StudyPeriod, PeriodicStudyLog } from '../../types';
 import { getLogMetrics, calculatePeriodAverages } from './studyUtils';
 import { RankingModalData } from './RankingModal';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 
 interface PeriodAnalyticsProps {
   period: StudyPeriod;
@@ -107,7 +107,7 @@ export default function PeriodAnalytics({
       items: sortedByTotalHigh.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.totalMin.toLocaleString('fa-IR')} دقیقه`,
         studyValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} د`,
@@ -123,7 +123,7 @@ export default function PeriodAnalytics({
       items: sortedByTotalLow.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.totalMin.toLocaleString('fa-IR')} دقیقه`,
         studyValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} د`,
@@ -139,7 +139,7 @@ export default function PeriodAnalytics({
       items: sortedByStudy.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} دقیقه`,
         discussionValue: `${item.metrics.discMin.toLocaleString('fa-IR')} د مباحثه`
@@ -154,7 +154,7 @@ export default function PeriodAnalytics({
       items: sortedByDisc.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.discMin.toLocaleString('fa-IR')} دقیقه`,
         studyValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} د مطالعه`
@@ -169,7 +169,7 @@ export default function PeriodAnalytics({
       items: sortedByPerf.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.perfRatio.toFixed(0)}٪ موظفی`,
         studyValue: `${item.metrics.totalMin.toLocaleString('fa-IR')} د از ${mandatoryMin.toLocaleString('fa-IR')} د`
@@ -218,7 +218,7 @@ export default function PeriodAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">بیشترین مجموع دوره</p>
             <h5 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topTotal ? topTotal.student.name : '---'}
+              {topTotal ? formatStudentDisplayName(topTotal.student, '---') : '---'}
             </h5>
             <p className="text-[11px] font-black text-amber-600 mt-0.5">
               {topTotal ? `${topTotal.metrics.totalMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -242,7 +242,7 @@ export default function PeriodAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">کمترین مجموع دوره</p>
             <h5 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {lowestTotal ? lowestTotal.student.name : '---'}
+              {lowestTotal ? formatStudentDisplayName(lowestTotal.student, '---') : '---'}
             </h5>
             <p className="text-[11px] font-black text-rose-600 mt-0.5">
               {lowestTotal ? `${lowestTotal.metrics.totalMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -266,7 +266,7 @@ export default function PeriodAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">بیشترین مطالعه دوره</p>
             <h5 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topStudy ? topStudy.student.name : '---'}
+              {topStudy ? formatStudentDisplayName(topStudy.student, '---') : '---'}
             </h5>
             <p className="text-[11px] font-black text-indigo-600 mt-0.5">
               {topStudy ? `${topStudy.metrics.studyMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -290,7 +290,7 @@ export default function PeriodAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">بیشترین مباحثه دوره</p>
             <h5 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topDisc ? topDisc.student.name : '---'}
+              {topDisc ? formatStudentDisplayName(topDisc.student, '---') : '---'}
             </h5>
             <p className="text-[11px] font-black text-emerald-600 mt-0.5">
               {topDisc ? `${topDisc.metrics.discMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -314,7 +314,7 @@ export default function PeriodAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">برترین تراز موظفی</p>
             <h5 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topPerf ? topPerf.student.name : '---'}
+              {topPerf ? formatStudentDisplayName(topPerf.student, '---') : '---'}
             </h5>
             <p className="text-[11px] font-black text-blue-600 mt-0.5">
               {topPerf ? `${topPerf.metrics.perfRatio.toFixed(0)}٪ (${topPerf.metrics.totalMin} د)` : '۰٪'}

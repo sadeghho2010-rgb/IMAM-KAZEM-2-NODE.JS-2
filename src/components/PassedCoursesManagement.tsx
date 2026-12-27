@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { localDb } from '../lib/localDb';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileHorizontalTabs, MobileSearchFilterBar } from './admin/mobile/MobileModulePrimitives';
 import { 
@@ -150,10 +150,7 @@ export default function PassedCoursesManagement() {
   }, []);
 
   const getStudentFullName = (s: Student): string => {
-    if (s.firstName || s.lastName) {
-      return `${s.firstName || ''} ${s.lastName || ''}`.trim();
-    }
-    return s.name || 'طلبه نامشخص';
+    return formatStudentDisplayName(s, 'طلبه نامشخص');
   };
 
   // Filtered Students List
@@ -164,7 +161,7 @@ export default function PassedCoursesManagement() {
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const fullName = getStudentFullName(s).toLowerCase();
+        const fullName = `${getStudentFullName(s)} ${s.name || ''} ${s.firstName || ''} ${s.lastName || ''}`.toLowerCase();
         const nationalId = s.nationalId || '';
         const studentCode = s.studentCode || '';
         if (!fullName.includes(q) && !nationalId.includes(q) && !studentCode.includes(q)) {
@@ -172,7 +169,7 @@ export default function PassedCoursesManagement() {
         }
       }
       return true;
-    });
+    }).sort((a, b) => compareStudentsByLastName(a, b));
   }, [students, selectedGradeFilter, searchQuery]);
 
   // Authoritative live map of which chapters each student is currently studying in active school programs (`programs`)

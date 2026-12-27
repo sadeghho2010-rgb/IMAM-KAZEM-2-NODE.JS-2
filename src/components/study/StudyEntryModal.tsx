@@ -5,7 +5,7 @@ import { ShamsiDatePicker } from '../ShamsiDatePicker';
 import * as XLSX from 'xlsx';
 import { Student, StudyPeriod, PeriodicStudyLog, WorkflowItem } from '../../types';
 import { localDb } from '../../lib/localDb';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 
 const ALL_SYSTEM_GRADES = ['پایه ۷', 'پایه ۸', 'پایه ۹', 'پایه ۱۰'];
 
@@ -600,13 +600,13 @@ export default function StudyEntryModal({
       }
       if (manualSearchQuery.trim()) {
         const q = manualSearchQuery.trim().toLowerCase();
-        const matchesName = (s.name || '').toLowerCase().includes(q);
+        const matchesName = (s.name || '').toLowerCase().includes(q) || formatStudentDisplayName(s, '').toLowerCase().includes(q);
         const matchesNat = (s.nationalId || '').includes(q);
         const matchesPhone = (s.phoneNumber || (s as any).phone || (s as any).mobile || '').includes(q);
         if (!matchesName && !matchesNat && !matchesPhone) return false;
       }
       return true;
-    });
+    }).sort(compareStudentsByLastName);
   }, [displayedStudents, manualGradeFilter, manualSearchQuery]);
 
   const handleKeyDownDiscussion = (e: React.KeyboardEvent, index: number) => {
@@ -1312,7 +1312,7 @@ export default function StudyEntryModal({
                             {idx + 1}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-800 truncate">{student.name}</p>
+                            <p className="text-xs font-bold text-slate-800 truncate">{formatStudentDisplayName(student, 'طلبه')}</p>
                             <p className="text-[10px] text-slate-400">پایه: {student.grade || '---'}</p>
                           </div>
                         </div>
@@ -1659,7 +1659,7 @@ export default function StudyEntryModal({
                               matchedList.map((row, idx) => (
                                 <tr key={row.studentId} className="hover:bg-slate-50 transition-colors">
                                   <td className="p-3 text-slate-400 font-medium">{idx + 1}</td>
-                                  <td className="p-3 font-black text-slate-900">{row.studentName}</td>
+                                  <td className="p-3 font-black text-slate-900">{resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه')}</td>
                                   <td className="p-3 text-slate-500">{row.grade}</td>
                                   <td className="p-3">
                                     <span className={cn(
@@ -1733,9 +1733,9 @@ export default function StudyEntryModal({
                                       className="px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
                                     >
                                       <option value="">-- انتخاب طلبه مرتبط --</option>
-                                      {allActiveStudents.map(s => (
+                                      {[...allActiveStudents].sort(compareStudentsByLastName).map(s => (
                                         <option key={s.id} value={s.id}>
-                                          {s.name} ({s.grade || '---'})
+                                          {formatStudentDisplayName(s, 'طلبه')} ({s.grade || '---'})
                                         </option>
                                       ))}
                                     </select>

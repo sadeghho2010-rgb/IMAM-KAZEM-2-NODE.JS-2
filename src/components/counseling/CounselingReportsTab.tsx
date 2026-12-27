@@ -22,7 +22,7 @@ import {
   normalizeShamsiDateStr,
   toPersianDigits
 } from '../../lib/jalali';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 
 interface CounselingReportsTabProps {
   grades: CounselingSessionGrade[];
@@ -154,7 +154,8 @@ export default function CounselingReportsTab({
       if (gradeFilter !== 'all' && !isMatchingGradeFilter(g.grade, gradeFilter)) return false;
       if (courseFilter !== 'all' && (g.courseTitle || '').trim() !== courseFilter) return false;
       if (q) {
-        const hay = `${g.studentName || ''} ${g.courseTitle || ''} ${g.counselorTeacherName || ''} ${g.grade || ''} ${g.counselorFeedback || ''}`.toLowerCase();
+        const formattedName = resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, '');
+        const hay = `${g.studentName || ''} ${formattedName} ${g.courseTitle || ''} ${g.counselorTeacherName || ''} ${g.grade || ''} ${g.counselorFeedback || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -190,7 +191,7 @@ export default function CounselingReportsTab({
       const q = searchQuery.trim().toLowerCase();
       activeStudents.forEach(s => {
         if (gradeFilter !== 'all' && !isMatchingGradeFilter(s.grade, gradeFilter)) return;
-        if (q && !(s.name || '').toLowerCase().includes(q) && !(s.studentCode || '').toLowerCase().includes(q)) return;
+        if (q && !(s.name || '').toLowerCase().includes(q) && !formatStudentDisplayName(s, '').toLowerCase().includes(q) && !(s.studentCode || '').toLowerCase().includes(q)) return;
         rowMap.set(s.id, {
           studentId: s.id,
           studentName: s.name,
@@ -256,7 +257,11 @@ export default function CounselingReportsTab({
       addLetterScore(row, g.researchScore, true);
     });
 
-    return Array.from(rowMap.values()).sort((a, b) => a.studentName.localeCompare(b.studentName, 'fa'));
+    return Array.from(rowMap.values()).sort((a, b) => {
+      const stA = studentMapById.get(a.studentId) || a.studentName;
+      const stB = studentMapById.get(b.studentId) || b.studentName;
+      return compareStudentsByLastName(stA, stB);
+    });
   }, [rangeGrades, students, includeZeroStudents, gradeFilter, searchQuery]);
 
   const financeTotals = useMemo(() => {
@@ -276,10 +281,12 @@ export default function CounselingReportsTab({
 
   // MODEL 2: Education Detailed Rows sorted either by Student or by Class
   const educationRows = useMemo(() => {
+    const studentById = new Map<string, Student>();
+    students.forEach(s => studentById.set(s.id, s));
     const list = [...rangeGrades];
     if (educationSortBy === 'student') {
       list.sort((a, b) => {
-        const nameCmp = (a.studentName || '').localeCompare(b.studentName || '', 'fa');
+        const nameCmp = compareStudentsByLastName(studentById.get(a.studentId) || a.studentName, studentById.get(b.studentId) || b.studentName);
         if (nameCmp !== 0) return nameCmp;
         const classCmp = (a.courseTitle || '').localeCompare(b.courseTitle || '', 'fa');
         if (classCmp !== 0) return classCmp;
@@ -291,11 +298,11 @@ export default function CounselingReportsTab({
         if (classCmp !== 0) return classCmp;
         const dateCmp = (a.sessionDate || '').localeCompare(b.sessionDate || '');
         if (dateCmp !== 0) return dateCmp;
-        return (a.studentName || '').localeCompare(b.studentName || '', 'fa');
+        return compareStudentsByLastName(studentById.get(a.studentId) || a.studentName, studentById.get(b.studentId) || b.studentName);
       });
     }
     return list;
-  }, [rangeGrades, educationSortBy]);
+  }, [rangeGrades, educationSortBy, students]);
 
   // Grouped view for Education Model on-screen inspection
   const educationGrouped = useMemo(() => {
@@ -306,7 +313,7 @@ export default function CounselingReportsTab({
         : (g.courseTitle || 'کلاس نامشخص');
       if (!groups.has(groupKey)) {
         groups.set(groupKey, {
-          title: educationSortBy === 'student' ? (g.studentName || 'طلبه ناشناس') : (g.courseTitle || 'کلاس مشاوره'),
+          title: educationSortBy === 'student' ? resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه ناشناس') : (g.courseTitle || 'کلاس مشاوره'),
           subtitle: educationSortBy === 'student'
             ? (g.grade || 'پایه نامشخص')
             : `استاد مشاور: ${g.counselorTeacherName || '—'}`,
@@ -332,7 +339,7 @@ export default function CounselingReportsTab({
 
     const excelData = financeRows.map((row, idx) => ({
       'ردیف': idx + 1,
-      'نام و نام خانوادگی طلبه': row.studentName,
+      'نام و نام خانوادگی طلبه': resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه'),
       'کد طلبه / ملی': row.studentCode,
       'پایه تحصیلی': row.grade,
       'تعداد الف': row.alf,
@@ -399,7 +406,7 @@ export default function CounselingReportsTab({
       if (educationSortBy === 'student') {
         return {
           'ردیف': idx + 1,
-          'نام و نام خانوادگی طلبه': g.studentName,
+          'نام و نام خانوادگی طلبه': resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه'),
           'پایه تحصیلی': g.grade || '—',
           'عنوان کلاس مشاوره': g.courseTitle || '—',
           'استاد مشاور': g.counselorTeacherName || '—',
@@ -417,7 +424,7 @@ export default function CounselingReportsTab({
         'استاد مشاور': g.counselorTeacherName || '—',
         'تاریخ جلسه': g.sessionDate,
         'شماره جلسه': g.sessionNumber || '—',
-        'نام و نام خانوادگی طلبه': g.studentName,
+        'نام و نام خانوادگی طلبه': resolveStudentDisplayNameFromList(students, g.studentId, g.studentName, 'طلبه'),
         'پایه تحصیلی': g.grade || '—',
         'نمره مشارکت و حضور': partText,
         'نمره پژوهش و تقریر': resText,
@@ -718,7 +725,7 @@ export default function CounselingReportsTab({
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="text-xs font-black text-slate-900 block truncate">
-                        {toPersianDigits(idx + 1)}. {row.studentName}
+                        {toPersianDigits(idx + 1)}. {resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه')}
                       </span>
                       <span className="text-[10px] text-slate-500">{row.grade} • {toPersianDigits(row.sessionsCount)} جلسه</span>
                     </div>
@@ -765,7 +772,7 @@ export default function CounselingReportsTab({
                   {financeRows.map((row, idx) => (
                     <tr key={row.studentId} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-3 text-center text-slate-400 font-bold">{toPersianDigits(idx + 1)}</td>
-                      <td className="p-3 font-black text-slate-900">{row.studentName}</td>
+                      <td className="p-3 font-black text-slate-900">{resolveStudentDisplayNameFromList(students, row.studentId, row.studentName, 'طلبه')}</td>
                       <td className="p-3">
                         <span className="text-[10px] px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md font-bold">
                           {row.grade}
@@ -878,7 +885,7 @@ export default function CounselingReportsTab({
                           <div key={item.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-black text-slate-900 truncate">
-                                {educationSortBy === 'student' ? item.courseTitle : item.studentName}
+                                {educationSortBy === 'student' ? item.courseTitle : resolveStudentDisplayNameFromList(students, item.studentId, item.studentName, 'طلبه')}
                               </span>
                               <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
                                 {item.sessionDate} ({item.sessionNumber || 'جلسه'})
@@ -947,7 +954,7 @@ export default function CounselingReportsTab({
                                   </>
                                 ) : (
                                   <>
-                                    <td className="p-2.5 font-bold text-slate-900">{item.studentName}</td>
+                                    <td className="p-2.5 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, item.studentId, item.studentName, 'طلبه')}</td>
                                     <td className="p-2.5 text-slate-500">{item.grade || '—'}</td>
                                   </>
                                 )}

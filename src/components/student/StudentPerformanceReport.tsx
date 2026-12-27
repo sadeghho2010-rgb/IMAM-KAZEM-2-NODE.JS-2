@@ -21,7 +21,7 @@ import {
   Filter
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import { useAuth } from '../../context/AuthContext';
 import { ShamsiDatePicker } from '../ShamsiDatePicker';
@@ -1128,7 +1128,7 @@ export const StudentPerformanceReport: React.FC = () => {
               </p>
               <div className="flex items-center gap-2 flex-wrap pt-1 text-[11px] text-slate-300 font-bold">
                 <span className="px-2 py-0.5 rounded-lg bg-white/10 border border-white/10">
-                  {studentIdentity.displayName}
+                  {formatStudentDisplayName(matchedStudent || studentIdentity.displayName, 'طلبه محترم')}
                 </span>
                 {studentIdentity.grade && (
                   <span className="px-2 py-0.5 rounded-lg bg-white/10 border border-white/10">

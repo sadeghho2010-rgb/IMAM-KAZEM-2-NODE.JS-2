@@ -62,7 +62,7 @@ import { useAuth } from '../context/AuthContext';
 import { sendChatMessage } from '../lib/geminiService';
 import { getLogMetrics, calculatePeriodAverages } from './study/studyUtils';
 import { exportElementToPdf } from '../lib/pdfExport';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader } from './admin/mobile/MobileModulePrimitives';
@@ -186,7 +186,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
           }
         }
 
-        list.sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'fa'));
+        list.sort(compareStudentsByLastName);
         setStudents(list);
 
         const targetId = selectedStudentId || initialStudentId;
@@ -279,7 +279,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
       }
 
       try {
-        const fileName = `گزارش_جامع_${studentDetails.info.name.replace(/\s+/g, '_')}_${new Date().toLocaleDateString('fa-IR').replace(/\//g, '-')}.pdf`;
+        const fileName = `گزارش_جامع_${formatStudentDisplayName(studentDetails.info).replace(/\s+/g, '_')}_${new Date().toLocaleDateString('fa-IR').replace(/\//g, '-')}.pdf`;
         await exportElementToPdf({
           element: pdfReportRef.current,
           filename: fileName,
@@ -394,7 +394,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
       const externalPartnerNames: string[] = [];
 
       const groupBreakdown = userGroups.map(g => {
-        const internalNames = studentList.filter(s => g.memberStudentIds?.includes(s.id) && s.id !== studentId).map(s => s.name);
+        const internalNames = studentList.filter(s => g.memberStudentIds?.includes(s.id) && s.id !== studentId).map(s => formatStudentDisplayName(s));
         const externalNames = g.externalMembers || [];
         return {
           id: g.id,
@@ -413,7 +413,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
 
       const internalPartnerStudents = studentList.filter(s => partnerIds.has(s.id));
       const allPartnerDisplayNames = [
-        ...internalPartnerStudents.map(s => s.name),
+        ...internalPartnerStudents.map(s => formatStudentDisplayName(s)),
         ...externalPartnerNames
       ];
 
@@ -973,11 +973,16 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
     }
   };
 
-  const filteredStudents = students.filter(s => 
-    s.name.toLowerCase().includes(searchFilter.toLowerCase()) ||
-    (s.nationalId && s.nationalId.includes(searchFilter)) ||
-    ((s as any).code && (s as any).code.includes(searchFilter))
-  );
+  const filteredStudents = students.filter(s => {
+    const q = searchFilter.toLowerCase();
+    return (
+      !q ||
+      s.name.toLowerCase().includes(q) ||
+      formatStudentDisplayName(s).toLowerCase().includes(q) ||
+      (s.nationalId && s.nationalId.includes(searchFilter)) ||
+      ((s as any).code && (s as any).code.includes(searchFilter))
+    );
+  });
 
   const studyMetrics = getStudyMetrics();
   const commMetrics = getCommentsMetrics();
@@ -1027,7 +1032,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
               <option value="">انتخاب طلبه جهت بررسی (فقط فعال)...</option>
               {filteredStudents.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} {s.grade ? `(پایه ${s.grade})` : ''}
+                  {formatStudentDisplayName(s)} {s.grade ? `(پایه ${s.grade})` : ''}
                 </option>
               ))}
             </select>
@@ -1055,7 +1060,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
           {isStudentUser ? (
             <div className="px-3.5 py-2 bg-indigo-50 border border-indigo-200 rounded-xl text-xs font-black text-indigo-900 flex items-center gap-1.5">
               <User size={14} className="text-indigo-600" />
-              <span>طلبه: {studentDetails?.info.name || currentUser?.fullName || currentUser?.name}</span>
+              <span>طلبه: {studentDetails?.info ? formatStudentDisplayName(studentDetails.info) : formatStudentDisplayName(currentUser?.fullName || currentUser?.name)}</span>
             </div>
           ) : (
             <div className="relative flex-1 md:w-64">
@@ -1070,7 +1075,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                 <option value="">انتخاب طلبه جهت بررسی (فقط فعال)...</option>
                 {filteredStudents.map(s => (
                   <option key={s.id} value={s.id}>
-                    {s.name} {s.grade ? `(پایه ${s.grade})` : ''}
+                    {formatStudentDisplayName(s)} {s.grade ? `(پایه ${s.grade})` : ''}
                   </option>
                 ))}
               </select>
@@ -1138,14 +1143,14 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                 <div className="flex items-center gap-4">
                   <div className="w-16 h-16 bg-gradient-to-br from-indigo-500 to-indigo-700 rounded-2xl flex items-center justify-center text-white text-xl font-black shadow-md shadow-indigo-100 group-hover:scale-105 transition-transform overflow-hidden">
                     {studentDetails.info.photoUrl || (studentDetails.info as any).avatar ? (
-                      <img src={studentDetails.info.photoUrl || (studentDetails.info as any).avatar} alt={studentDetails.info.name} className="w-full h-full rounded-2xl object-cover" />
+                      <img src={studentDetails.info.photoUrl || (studentDetails.info as any).avatar} alt={formatStudentDisplayName(studentDetails.info)} className="w-full h-full rounded-2xl object-cover" />
                     ) : (
-                      studentDetails.info.name.charAt(0)
+                      formatStudentDisplayName(studentDetails.info, 'ط').charAt(0)
                     )}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-black text-slate-800 group-hover:text-indigo-600 transition-colors">{studentDetails.info.name}</h3>
+                      <h3 className="text-lg font-black text-slate-800 group-hover:text-indigo-600 transition-colors">{formatStudentDisplayName(studentDetails.info)}</h3>
                       <span className={cn(
                         "px-2 py-0.5 rounded-full text-[10px] font-bold border",
                         studentDetails.info.isActive !== false
@@ -1716,7 +1721,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                       </div>
                       <div>
                         <h6 className="text-base font-bold text-slate-800">
-                          جمع‌بندی و شاخص‌های کلیدی عملکرد {studentDetails.info.name}
+                          جمع‌بندی و شاخص‌های کلیدی عملکرد {formatStudentDisplayName(studentDetails.info)}
                         </h6>
                         <p className="text-xs text-slate-500 mt-0.5">
                           خلاصه شاخص‌های ۹گانه مطالعه، مباحثه، تعهد و تراز موظفی در تمام دوره‌های ثبت‌شده
@@ -1887,7 +1892,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                       </div>
                       <div>
                         <h5 className="text-base font-bold text-slate-800">
-                          جدول ریز عملکرد دوره‌ای {studentDetails.info.name} (تفکیک مطالعه، مباحثه، موظفی و میانگین)
+                          جدول ریز عملکرد دوره‌ای {formatStudentDisplayName(studentDetails.info)} (تفکیک مطالعه، مباحثه، موظفی و میانگین)
                         </h5>
                         <p className="text-xs text-slate-500 mt-0.5">
                           نمایش جزئیات نمرات، ساعات، تراز موظفی و مقایسه با میانگین کل پایه در تک‌تک دوره‌ها
@@ -2077,7 +2082,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                       </span>
                     </div>
                     <p className="text-[10px] text-slate-400">
-                      تحلیل پرونده: {studentDetails?.info.name || 'طلبه انتخابی'}
+                      تحلیل پرونده: {studentDetails?.info ? formatStudentDisplayName(studentDetails.info) : 'طلبه انتخابی'}
                     </p>
                   </div>
                 </div>
@@ -2300,7 +2305,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-800">تنظیمات خروجی گزارش PDF</h3>
-                  <p className="text-[11px] text-slate-500">طلبه: {studentDetails?.info.name}</p>
+                  <p className="text-[11px] text-slate-500">طلبه: {studentDetails?.info ? formatStudentDisplayName(studentDetails.info) : ''}</p>
                 </div>
               </div>
 
@@ -2354,7 +2359,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                 {studentDetails.info.photoUrl && (
                   <img 
                     src={studentDetails.info.photoUrl} 
-                    alt={studentDetails.info.name} 
+                    alt={formatStudentDisplayName(studentDetails.info)} 
                     className="w-16 h-16 rounded-xl object-cover border-2 border-indigo-200 shadow-sm shrink-0" 
                   />
                 )}
@@ -2365,7 +2370,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
               </div>
               <div className="text-left text-xs text-slate-500">
                 <div><b>تاریخ صدور گزارش:</b> {new Date().toLocaleDateString('fa-IR')}</div>
-                <div><b>نام طلبه:</b> <b className="text-indigo-900 text-sm">{studentDetails.info.name}</b></div>
+                <div><b>نام طلبه:</b> <b className="text-indigo-900 text-sm">{formatStudentDisplayName(studentDetails.info)}</b></div>
               </div>
             </div>
 
@@ -2376,7 +2381,7 @@ export default function Summary({ onNavigate, initialStudentId }: SummaryProps =
                 <span className="text-[11px] text-slate-500 font-normal">پایه تحصیلی: {studentDetails.info.grade || '---'}</span>
               </h2>
               <div className="grid grid-cols-3 gap-3 text-xs leading-relaxed">
-                <div><b>نام و نام خانوادگی:</b> {studentDetails.info.name}</div>
+                <div><b>نام خانوادگی و نام:</b> {formatStudentDisplayName(studentDetails.info)}</div>
                 <div><b>پایه تحصیلی:</b> {studentDetails.info.grade || '---'}</div>
                 <div><b>کد طلابی / کد ملی:</b> {(studentDetails.info as any).code || studentDetails.info.nationalId || '---'}</div>
                 <div><b>نام پدر:</b> {studentDetails.info.fatherName || '---'}</div>

@@ -19,7 +19,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { Student, StudyPeriod, PeriodicStudyLog } from '../../types';
 import { prepareAggregatedData } from './allPeriodsExport';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 import { exportElementToPdf } from '../../lib/pdfExport';
 
 interface AllPeriodsPDFModalProps {
@@ -473,7 +473,7 @@ export default function AllPeriodsPDFModal({
                           )}
                           {pdfCols.name && (
                             <td className="border border-slate-300 px-2 py-1 font-bold text-slate-800">
-                              {item?.student?.name || '---'}
+                              {formatStudentDisplayName(item?.student, '---')}
                             </td>
                           )}
                           {pdfCols.grade && (
@@ -588,7 +588,7 @@ export default function AllPeriodsPDFModal({
                     <div className="bg-white p-2 rounded-lg border border-emerald-200 shadow-xs">
                       <div className="text-slate-500 font-bold">بیشترین مجموع کل (رتبه ۱)</div>
                       <div className="font-black text-slate-900 text-xs mt-0.5">
-                        {analytics.topTotal?.student?.name || '---'}
+                        {formatStudentDisplayName(analytics.topTotal?.student, '---')}
                       </div>
                       <div className="text-emerald-700 font-bold text-[9px] mt-0.5">
                         {analytics.topTotal ? `${(analytics.topTotal.sumTotal || 0).toLocaleString('fa-IR')} دقیقه (${formatHoursMinutes(analytics.topTotal.sumTotal)})` : '---'}
@@ -602,7 +602,7 @@ export default function AllPeriodsPDFModal({
                     <div className="bg-white p-2 rounded-lg border border-indigo-200 shadow-xs">
                       <div className="text-slate-500 font-bold">بیشترین مطالعه فردی</div>
                       <div className="font-black text-indigo-900 text-xs mt-0.5">
-                        {analytics.topStudy?.student?.name || '---'}
+                        {formatStudentDisplayName(analytics.topStudy?.student, '---')}
                       </div>
                       <div className="text-indigo-700 font-bold text-[9px] mt-0.5">
                         {analytics.topStudy ? `${(analytics.topStudy.sumStudy || 0).toLocaleString('fa-IR')} دقیقه (${formatHoursMinutes(analytics.topStudy.sumStudy)})` : '---'}
@@ -616,7 +616,7 @@ export default function AllPeriodsPDFModal({
                     <div className="bg-white p-2 rounded-lg border border-emerald-200 shadow-xs">
                       <div className="text-slate-500 font-bold">بیشترین مباحثه</div>
                       <div className="font-black text-emerald-900 text-xs mt-0.5">
-                        {analytics.topDisc?.student?.name || '---'}
+                        {formatStudentDisplayName(analytics.topDisc?.student, '---')}
                       </div>
                       <div className="text-emerald-700 font-bold text-[9px] mt-0.5">
                         {analytics.topDisc ? `${(analytics.topDisc.sumDisc || 0).toLocaleString('fa-IR')} دقیقه (${formatHoursMinutes(analytics.topDisc.sumDisc)})` : '---'}
@@ -636,7 +636,7 @@ export default function AllPeriodsPDFModal({
                       </div>
                       <div className="text-amber-800 font-bold text-[9px] mt-0.5 line-clamp-1">
                         {analytics.zeroBelowAvgStudents.length > 0 
-                          ? analytics.zeroBelowAvgStudents.map(s => s?.student?.name || 'طلبه').slice(0, 3).join('، ')
+                          ? analytics.zeroBelowAvgStudents.map(s => formatStudentDisplayName(s?.student, 'طلبه')).slice(0, 3).join('، ')
                           : 'موردی یافت نشد'}
                       </div>
                       <div className="text-slate-400 text-[8px]">صفر مرتبه زیر میانگین دوره</div>
@@ -653,7 +653,7 @@ export default function AllPeriodsPDFModal({
                             <span className="w-4 h-4 rounded-full bg-amber-400 text-amber-950 font-black flex items-center justify-center text-[8px]">
                               {i + 1}
                             </span>
-                            <span className="font-bold text-slate-800">{top?.student?.name || '---'}</span>
+                            <span className="font-bold text-slate-800">{formatStudentDisplayName(top?.student, '---')}</span>
                             <span className="text-emerald-700 font-black">({formatHoursMinutes(top?.sumTotal || 0)})</span>
                           </div>
                         ))}
@@ -676,7 +676,7 @@ export default function AllPeriodsPDFModal({
                     <div className="bg-white p-2 rounded-lg border border-rose-200 shadow-xs">
                       <div className="text-slate-500 font-bold">کمترین مجموع کل (فعال)</div>
                       <div className="font-black text-rose-950 text-xs mt-0.5">
-                        {analytics.lowestTotal?.student?.name || '---'}
+                        {formatStudentDisplayName(analytics.lowestTotal?.student, '---')}
                       </div>
                       <div className="text-rose-700 font-bold text-[9px] mt-0.5">
                         {analytics.lowestTotal ? `${(analytics.lowestTotal.sumTotal || 0).toLocaleString('fa-IR')} دقیقه (${formatHoursMinutes(analytics.lowestTotal.sumTotal)})` : '---'}
@@ -690,7 +690,7 @@ export default function AllPeriodsPDFModal({
                     <div className="bg-white p-2 rounded-lg border border-rose-200 shadow-xs">
                       <div className="text-slate-500 font-bold">کمترین میزان تعهد به ثبت</div>
                       <div className="font-black text-rose-950 text-xs mt-0.5">
-                        {analytics.lowestCommitment?.student?.name || '---'}
+                        {formatStudentDisplayName(analytics.lowestCommitment?.student, '---')}
                       </div>
                       <div className="text-rose-700 font-bold text-[9px] mt-0.5">
                         {analytics.lowestCommitment ? `${analytics.lowestCommitment.commitmentRate || 0}٪ (${analytics.lowestCommitment.activeCount || 0} از ${(periods || []).length} دوره)` : '---'}
@@ -704,7 +704,7 @@ export default function AllPeriodsPDFModal({
                     <div className="bg-white p-2 rounded-lg border border-amber-200 shadow-xs">
                       <div className="text-slate-500 font-bold">بیشترین افت نسبت به میانگین</div>
                       <div className="font-black text-amber-950 text-xs mt-0.5">
-                        {analytics.mostBelowAvg?.student?.name || '---'}
+                        {formatStudentDisplayName(analytics.mostBelowAvg?.student, '---')}
                       </div>
                       <div className="text-amber-800 font-bold text-[9px] mt-0.5">
                         {analytics.mostBelowAvg ? `${analytics.mostBelowAvg.belowAverageCount || 0} دوره زیر میانگین` : '---'}

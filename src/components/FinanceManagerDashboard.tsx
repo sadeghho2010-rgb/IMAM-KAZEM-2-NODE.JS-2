@@ -32,7 +32,7 @@ import {
   HandCoins
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../lib/utils';
 import { localDb } from '../lib/localDb';
 import { useAuth } from '../context/AuthContext';
 import { getTodayShamsi } from '../lib/jalali';
@@ -704,7 +704,7 @@ export default function FinanceManagerDashboard({ onNavigateTab }: FinanceManage
                   ) : (
                     loans.map(ln => (
                       <tr key={ln.id} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="p-3.5 font-bold text-slate-900">{ln.studentName}</td>
+                        <td className="p-3.5 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, ln.studentId, ln.studentName)}</td>
                         <td className="p-3.5 text-center font-mono">{Number(ln.amount).toLocaleString('fa-IR')} تومان</td>
                         <td className="p-3.5 text-center font-mono text-emerald-700 font-bold">
                           {Number(ln.monthlyInstallment).toLocaleString('fa-IR')}
@@ -967,8 +967,8 @@ export default function FinanceManagerDashboard({ onNavigateTab }: FinanceManage
                     className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50 font-bold outline-none"
                   >
                     <option value="">-- انتخاب کنید --</option>
-                    {students.map(s => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.grade || '---'})</option>
+                    {[...students].sort(compareStudentsByLastName).map(s => (
+                      <option key={s.id} value={s.id}>{formatStudentDisplayName(s)} ({s.grade || '---'})</option>
                     ))}
                   </select>
                 </div>

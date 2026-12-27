@@ -47,7 +47,7 @@ import {
   Megaphone,
   Wrench
 } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useMentor } from '../context/MentorContext';
 import { useAuth } from '../context/AuthContext';
@@ -841,13 +841,25 @@ export default function Sidebar({ activeTab, setActiveTab, isOpen, onToggle, onO
             <div className="flex items-center gap-2">
               <StudentAvatar
                 photoUrl={myPhotoUrl}
-                name={currentUser.name || currentUser.fullName || currentUser.username || 'ک'}
+                name={(() => {
+                  const raw = (currentUser.name || currentUser.fullName || currentUser.username || 'ک').split('(')[0].trim();
+                  const isStu = currentUser.level === 3 || currentUser.role === 'student' || currentUser.role === 'class_representative';
+                  return isStu ? formatStudentDisplayName(raw, 'ک') : raw;
+                })()}
                 className={cn("w-8 h-8 rounded-xl text-white font-black text-xs shrink-0 shadow-xs", currentUser.avatarBg || 'bg-indigo-600')}
-                fallback={(currentUser.name || currentUser.fullName || currentUser.username || 'ک')[0]}
+                fallback={(() => {
+                  const raw = (currentUser.name || currentUser.fullName || currentUser.username || 'ک').split('(')[0].trim();
+                  const isStu = currentUser.level === 3 || currentUser.role === 'student' || currentUser.role === 'class_representative';
+                  return (isStu ? formatStudentDisplayName(raw, 'ک') : raw)[0] || 'ک';
+                })()}
               />
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-black text-slate-900 truncate flex items-center gap-1">
-                  <span>{(currentUser.name || currentUser.fullName || currentUser.username || '').split('(')[0]}</span>
+                  <span>{(() => {
+                    const raw = (currentUser.name || currentUser.fullName || currentUser.username || '').split('(')[0].trim();
+                    const isStu = currentUser.level === 3 || currentUser.role === 'student' || currentUser.role === 'class_representative';
+                    return isStu ? formatStudentDisplayName(raw) : raw;
+                  })()}</span>
                   {currentUser.role === 'super_admin' && <ShieldCheck size={12} className="text-amber-600 shrink-0" />}
                 </div>
                 <p className="text-[10px] text-slate-500 font-medium truncate">{currentUser.roleTitle}</p>

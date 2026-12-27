@@ -46,7 +46,7 @@ import { Student, StudyPeriod, PeriodicStudyLog, StudyDailyEntry, Program, Enrol
 import { localDb } from '../../lib/localDb';
 import { emitSaveConfirmation, setWriteInProgress } from '../../lib/saveFeedback';
 import { useAuth } from '../../context/AuthContext';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 import FreeStudyRulesModal from './FreeStudyRulesModal';
 import { 
   getLogMetrics, 
@@ -824,11 +824,11 @@ export default function StudentStudyPortal({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
           <div className="flex items-center gap-4">
             <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/20 text-white flex items-center justify-center font-black text-xl shadow-lg shrink-0">
-              {student.name ? student.name[0] : 'ط'}
+              {student.name ? formatStudentDisplayName(student, 'ط')[0] : 'ط'}
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-xl font-black text-white">{student.name}</h2>
+                <h2 className="text-xl font-black text-white">{formatStudentDisplayName(student, 'طلبه')}</h2>
                 {student.grade && (
                   <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-indigo-100 font-bold text-xs border border-white/20">
                     {student.grade}

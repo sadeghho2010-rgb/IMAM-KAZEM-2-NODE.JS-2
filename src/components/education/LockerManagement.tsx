@@ -34,7 +34,7 @@ import {
   GraduationCap
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import { useAuth } from '../../context/AuthContext';
 import { Student, StudentLocker, LockerHistoryItem } from '../../types';
@@ -259,7 +259,7 @@ export default function LockerManagement() {
 
     await persistLocker(updated);
     setAssigningLocker(null);
-    showToast(`کمد شماره ${updated.lockerNumber} با موفقیت به «${selectedStudentForAssign.name}» اختصاص یافت.`);
+    showToast(`کمد شماره ${updated.lockerNumber} با موفقیت به «${formatStudentDisplayName(selectedStudentForAssign)}» اختصاص یافت.`);
   };
 
   // Open Reassign / Release modal for an occupied locker
@@ -347,7 +347,7 @@ export default function LockerManagement() {
 
       await persistLocker(updated);
       setReassigningLocker(null);
-      showToast(`کمد شماره ${updated.lockerNumber} با موفقیت به «${selectedStudentForAssign.name}» منتقل گردید.`);
+      showToast(`کمد شماره ${updated.lockerNumber} با موفقیت به «${formatStudentDisplayName(selectedStudentForAssign)}» منتقل گردید.`);
     }
   };
 
@@ -458,10 +458,12 @@ export default function LockerManagement() {
 
   // Filter & Search results
   const filteredStudents = useMemo(() => {
-    if (!studentSearchInput.trim()) return students.slice(0, 8);
+    const sorted = [...students].sort(compareStudentsByLastName);
+    if (!studentSearchInput.trim()) return sorted.slice(0, 8);
     const q = studentSearchInput.trim().toLowerCase();
-    return students.filter(s => 
+    return sorted.filter(s => 
       s.name.toLowerCase().includes(q) || 
+      formatStudentDisplayName(s).toLowerCase().includes(q) ||
       (s.nationalId && s.nationalId.includes(q)) ||
       (s.studentCode && s.studentCode.includes(q)) ||
       (s.grade && s.grade.toLowerCase().includes(q))
@@ -485,12 +487,16 @@ export default function LockerManagement() {
 
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
-      list = list.filter(l => 
-        l.lockerNumber.toString().includes(q) ||
-        (l.studentName && l.studentName.toLowerCase().includes(q)) ||
-        (l.studentGrade && l.studentGrade.toLowerCase().includes(q)) ||
-        (l.inactiveReason && l.inactiveReason.toLowerCase().includes(q))
-      );
+      list = list.filter(l => {
+        const displayName = l.studentName ? resolveStudentDisplayNameFromList(students, l.studentId, l.studentName).toLowerCase() : '';
+        return (
+          l.lockerNumber.toString().includes(q) ||
+          (l.studentName && l.studentName.toLowerCase().includes(q)) ||
+          (displayName && displayName.includes(q)) ||
+          (l.studentGrade && l.studentGrade.toLowerCase().includes(q)) ||
+          (l.inactiveReason && l.inactiveReason.toLowerCase().includes(q))
+        );
+      });
     }
 
     return list.sort((a, b) => {
@@ -532,7 +538,7 @@ export default function LockerManagement() {
       'ردیف': index + 1,
       'شماره کمد': l.lockerNumber,
       'وضعیت': l.status === 'occupied' ? 'واگذار شده (پر)' : l.status === 'empty' ? 'خالی (آماده واگذاری)' : 'غیرفعال / در دست تعمیر',
-      'نام و نام خانوادگی طلبه': l.studentName || '-',
+      'نام خانوادگی و نام طلبه': l.studentName ? resolveStudentDisplayNameFromList(students, l.studentId, l.studentName, '-') : '-',
       'پایه تحصیلی': l.studentGrade || '-',
       'تاریخ واگذاری': l.assignedAt || '-',
       'علت غیرفعال بودن': l.inactiveReason || '-',
@@ -777,7 +783,7 @@ export default function LockerManagement() {
                 <td className="p-2 border border-black">
                   {l.status === 'occupied' ? 'واگذار شده (پر)' : l.status === 'empty' ? 'خالی' : 'غیرفعال'}
                 </td>
-                <td className="p-2 border border-black font-bold">{l.studentName || '-'}</td>
+                <td className="p-2 border border-black font-bold">{l.studentName ? resolveStudentDisplayNameFromList(students, l.studentId, l.studentName, '-') : '-'}</td>
                 <td className="p-2 border border-black text-center">{l.studentGrade || '-'}</td>
                 <td className="p-2 border border-black text-center">{l.assignedAt || '-'}</td>
                 <td className="p-2 border border-black text-[10px]">{l.inactiveReason || l.notes || '-'}</td>
@@ -886,7 +892,7 @@ export default function LockerManagement() {
                         </div>
                         <div>
                           <span className="text-xs font-black text-slate-900 block truncate">
-                            {locker.studentName}
+                            {resolveStudentDisplayNameFromList(students, locker.studentId, locker.studentName)}
                           </span>
                           <span className="text-[10px] text-slate-500 font-bold block">
                             {locker.studentGrade || 'طلبه'}
@@ -978,7 +984,7 @@ export default function LockerManagement() {
 
                 {locker.status === 'occupied' && (
                   <div>
-                    <span className="text-xs font-black text-slate-800 block truncate">{locker.studentName}</span>
+                    <span className="text-xs font-black text-slate-800 block truncate">{resolveStudentDisplayNameFromList(students, locker.studentId, locker.studentName)}</span>
                     <span className="text-[10px] text-slate-500 block truncate">{locker.studentGrade}</span>
                     <span className="text-[10px] text-slate-400 block mt-1">{locker.assignedAt}</span>
                   </div>
@@ -1158,9 +1164,9 @@ export default function LockerManagement() {
                               "w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-black",
                               isSelected ? "bg-emerald-700 text-white" : "bg-slate-200 text-slate-700"
                             )}>
-                              {(student.name || 'ط')[0]}
+                              {(formatStudentDisplayName(student, 'ط'))[0]}
                             </span>
-                            <span>{student.name}</span>
+                            <span>{formatStudentDisplayName(student)}</span>
                             <span className={cn(
                               "text-[10px] px-1.5 py-0.5 rounded",
                               isSelected ? "bg-emerald-700 text-emerald-100" : "bg-slate-100 text-slate-500"
@@ -1187,7 +1193,7 @@ export default function LockerManagement() {
                 {selectedStudentForAssign && (
                   <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-200 flex items-center justify-between text-xs">
                     <div>
-                      <span className="text-emerald-900 font-black block">طلبه انتخاب شده: {selectedStudentForAssign.name}</span>
+                      <span className="text-emerald-900 font-black block">طلبه انتخاب شده: {formatStudentDisplayName(selectedStudentForAssign)}</span>
                       <span className="text-[11px] text-emerald-700 block mt-0.5">{selectedStudentForAssign.grade} • کد ملی: {selectedStudentForAssign.nationalId || '-'}</span>
                     </div>
                     <CheckCircle2 size={20} className="text-emerald-600" />
@@ -1269,7 +1275,7 @@ export default function LockerManagement() {
                       مدیریت کمد شماره {reassigningLocker.lockerNumber}
                     </h3>
                     <p className="text-[11px] text-slate-500 font-medium">
-                      صاحب فعلی: «{reassigningLocker.studentName}» ({reassigningLocker.studentGrade})
+                      صاحب فعلی: «{resolveStudentDisplayNameFromList(students, reassigningLocker.studentId, reassigningLocker.studentName)}» ({reassigningLocker.studentGrade})
                     </p>
                   </div>
                 </div>
@@ -1315,7 +1321,7 @@ export default function LockerManagement() {
                   <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-xs text-amber-900 space-y-2">
                     <div className="flex items-center gap-2 font-black">
                       <Info size={16} className="text-amber-600" />
-                      <span>آیا کلید کمد از «{reassigningLocker.studentName}» تحویل گرفته شد؟</span>
+                      <span>آیا کلید کمد از «{resolveStudentDisplayNameFromList(students, reassigningLocker.studentId, reassigningLocker.studentName)}» تحویل گرفته شد؟</span>
                     </div>
                     <p className="text-[11px] leading-relaxed text-amber-800">
                       با تایید این بخش، کمد مجدداً در وضعیت <b>خالی</b> قرار گرفته و تاریخ ترخیص در سابقه کمد ثبت خواهد شد.
@@ -1360,7 +1366,7 @@ export default function LockerManagement() {
                               : "bg-white hover:bg-slate-100 text-slate-800"
                           )}
                         >
-                          <span>{student.name} ({student.grade})</span>
+                          <span>{formatStudentDisplayName(student)} ({student.grade})</span>
                           {selectedStudentForAssign?.id === student.id && <Check size={14} />}
                         </div>
                       ))}
@@ -1368,7 +1374,7 @@ export default function LockerManagement() {
 
                     {selectedStudentForAssign && (
                       <div className="p-2.5 bg-sky-50 rounded-xl text-xs font-black text-sky-900 border border-sky-200">
-                        انتقال به: {selectedStudentForAssign.name} ({selectedStudentForAssign.grade})
+                        انتقال به: {formatStudentDisplayName(selectedStudentForAssign)} ({selectedStudentForAssign.grade})
                       </div>
                     )}
                   </div>
@@ -1442,7 +1448,7 @@ export default function LockerManagement() {
                 <div>
                   <span className="font-bold block">وضعیت فعلی کمد:</span>
                   <span className="text-[11px] mt-0.5 block">
-                    {historyLocker.status === 'occupied' ? `در دست «${historyLocker.studentName}» از تاریخ ${historyLocker.assignedAt}` :
+                    {historyLocker.status === 'occupied' ? `در دست «${resolveStudentDisplayNameFromList(students, historyLocker.studentId, historyLocker.studentName)}» از تاریخ ${historyLocker.assignedAt}` :
                      historyLocker.status === 'empty' ? 'خالی و در انبار کلیدها' : `غیرفعال (${historyLocker.inactiveReason || 'خرابی'})`}
                   </span>
                 </div>
@@ -1479,7 +1485,7 @@ export default function LockerManagement() {
                             <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black flex items-center justify-center">
                               {idx + 1}
                             </span>
-                            <span className="font-black text-slate-900">{item.studentName}</span>
+                            <span className="font-black text-slate-900">{resolveStudentDisplayNameFromList(students, item.studentId, item.studentName)}</span>
                             <span className="text-[10px] text-slate-500">({item.studentGrade || 'طلبه'})</span>
                           </div>
 

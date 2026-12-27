@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Student, StudyPeriod, PeriodicStudyLog } from '../../types';
 import { getLogMetrics, calculatePeriodAverages } from './studyUtils';
+import { formatStudentDisplayName } from '../../lib/utils';
 
 export interface AggregatedStudentData {
   rank: number;
@@ -232,7 +233,7 @@ export function exportAllPeriodsToExcel(
 
   const excelRows = items.map(item => ({
     'رتبه': item.rank,
-    'نام و نام خانوادگی': item.student?.name || '---',
+    'نام خانوادگی و نام': formatStudentDisplayName(item.student, '---'),
     'پایه تحصیلی': item.student?.grade || '---',
     'شماره تماس': item.student?.phoneNumber || '---',
     'مجموع مطالعه (دقیقه)': item.sumStudy,
@@ -261,7 +262,7 @@ export function exportAllPeriodsToExcel(
   // Summary row
   excelRows.push({
     'رتبه': 0,
-    'نام و نام خانوادگی': `جمع کل مدرسه (${students.length} طلبه)`,
+    'نام خانوادگی و نام': `جمع کل مدرسه (${students.length} طلبه)`,
     'پایه تحصیلی': '-',
     'شماره تماس': '-',
     'مجموع مطالعه (دقیقه)': grandTotalStudy,

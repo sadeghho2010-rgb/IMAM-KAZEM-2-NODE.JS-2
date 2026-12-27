@@ -15,7 +15,7 @@ import {
 import { Student, StudyPeriod, PeriodicStudyLog } from '../../types';
 import { getLogMetrics } from './studyUtils';
 import { RankingModalData } from './RankingModal';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 
 interface DashboardAnalyticsProps {
   students: Student[];
@@ -130,7 +130,7 @@ export default function DashboardAnalytics({
       items: sortedByTotalHigh.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.totalMin.toLocaleString('fa-IR')} دقیقه`,
         studyValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} د`,
@@ -146,7 +146,7 @@ export default function DashboardAnalytics({
       items: sortedByTotalLow.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.totalMin.toLocaleString('fa-IR')} دقیقه`,
         studyValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} د`,
@@ -162,7 +162,7 @@ export default function DashboardAnalytics({
       items: sortedByStudy.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} دقیقه`,
         discussionValue: `${item.metrics.discMin.toLocaleString('fa-IR')} د مباحثه`
@@ -177,7 +177,7 @@ export default function DashboardAnalytics({
       items: sortedByDisc.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.discMin.toLocaleString('fa-IR')} دقیقه`,
         studyValue: `${item.metrics.studyMin.toLocaleString('fa-IR')} د مطالعه`
@@ -192,7 +192,7 @@ export default function DashboardAnalytics({
       items: sortedByCommitmentHigh.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.commitmentRate}٪ (${item.metrics.participatedCount} از ${totalPeriodsCount} دوره)`,
         studyValue: `${item.metrics.totalMin.toLocaleString('fa-IR')} د کل`
@@ -207,7 +207,7 @@ export default function DashboardAnalytics({
       items: sortedByCommitmentLow.map((item, idx) => ({
         rank: idx + 1,
         studentId: item.student.id,
-        name: item.student.name,
+        name: formatStudentDisplayName(item.student, 'طلبه'),
         grade: item.student.grade || '---',
         displayValue: `${item.metrics.commitmentRate}٪ (${item.metrics.participatedCount} از ${totalPeriodsCount} دوره)`,
         studyValue: `${item.metrics.totalMin.toLocaleString('fa-IR')} د کل`
@@ -246,7 +246,7 @@ export default function DashboardAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">بیشترین مجموع کل</p>
             <h4 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topTotalStudent ? topTotalStudent.student.name : '---'}
+              {topTotalStudent ? formatStudentDisplayName(topTotalStudent.student, '---') : '---'}
             </h4>
             <p className="text-[11px] font-black text-amber-600 mt-0.5">
               {topTotalStudent ? `${topTotalStudent.metrics.totalMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -270,7 +270,7 @@ export default function DashboardAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">کمترین مجموع کل</p>
             <h4 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {lowestTotalStudent ? lowestTotalStudent.student.name : '---'}
+              {lowestTotalStudent ? formatStudentDisplayName(lowestTotalStudent.student, '---') : '---'}
             </h4>
             <p className="text-[11px] font-black text-rose-600 mt-0.5">
               {lowestTotalStudent ? `${lowestTotalStudent.metrics.totalMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -294,7 +294,7 @@ export default function DashboardAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">بیشترین مطالعه فردی</p>
             <h4 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topStudyStudent ? topStudyStudent.student.name : '---'}
+              {topStudyStudent ? formatStudentDisplayName(topStudyStudent.student, '---') : '---'}
             </h4>
             <p className="text-[11px] font-black text-indigo-600 mt-0.5">
               {topStudyStudent ? `${topStudyStudent.metrics.studyMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -318,7 +318,7 @@ export default function DashboardAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">بیشترین مباحثه</p>
             <h4 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topDiscStudent ? topDiscStudent.student.name : '---'}
+              {topDiscStudent ? formatStudentDisplayName(topDiscStudent.student, '---') : '---'}
             </h4>
             <p className="text-[11px] font-black text-emerald-600 mt-0.5">
               {topDiscStudent ? `${topDiscStudent.metrics.discMin.toLocaleString('fa-IR')} د` : '۰'}
@@ -342,7 +342,7 @@ export default function DashboardAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">بیشترین تعهد به ثبت</p>
             <h4 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {topCommitmentStudent ? topCommitmentStudent.student.name : '---'}
+              {topCommitmentStudent ? formatStudentDisplayName(topCommitmentStudent.student, '---') : '---'}
             </h4>
             <p className="text-[11px] font-black text-blue-600 mt-0.5">
               {topCommitmentStudent ? `${topCommitmentStudent.metrics.commitmentRate}٪ (${topCommitmentStudent.metrics.participatedCount} دوره)` : '۰٪'}
@@ -366,7 +366,7 @@ export default function DashboardAnalytics({
           <div>
             <p className="text-[10px] font-bold text-slate-400">کمترین تعهد به ثبت</p>
             <h4 className="text-xs font-black text-slate-800 mt-0.5 truncate">
-              {lowestCommitmentStudent ? lowestCommitmentStudent.student.name : '---'}
+              {lowestCommitmentStudent ? formatStudentDisplayName(lowestCommitmentStudent.student, '---') : '---'}
             </h4>
             <p className="text-[11px] font-black text-purple-600 mt-0.5">
               {lowestCommitmentStudent ? `${lowestCommitmentStudent.metrics.commitmentRate}٪ (${lowestCommitmentStudent.metrics.participatedCount} دوره)` : '۰٪'}

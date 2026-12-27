@@ -59,7 +59,7 @@ import {
   Megaphone,
   Wrench
 } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { localDb } from '../lib/localDb';
 import { StudentMobilePanel } from './student/StudentMobilePanel';
@@ -1698,7 +1698,7 @@ export default function MainDashboard({
                 </span>
               </div>
               <h1 className="text-base sm:text-lg lg:text-xl font-black text-white tracking-tight">
-                سلام و احترام، {currentUser?.level === 3 ? (currentUser?.studentName || currentUser?.name || currentUser?.fullName || currentUser?.username) : (currentUser?.name || currentUser?.fullName || currentUser?.username)}
+                سلام و احترام، {currentUser?.level === 3 ? formatStudentDisplayName(currentUser?.studentName || currentUser?.name || currentUser?.fullName || currentUser?.username) : (currentUser?.name || currentUser?.fullName || currentUser?.username)}
               </h1>
             </div>
 

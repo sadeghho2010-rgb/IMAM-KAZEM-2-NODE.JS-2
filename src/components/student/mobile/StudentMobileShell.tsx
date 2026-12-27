@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { localDb } from '../../../lib/localDb';
-import { cn } from '../../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../../lib/utils';
 import { getTodayShamsi, getShamsiDayOfWeekName } from '../../../lib/jalali';
 import { PWAInstallButton } from '../../PWAInstallButton';
 import AnnouncementCenter from '../../common/AnnouncementCenter';
@@ -225,9 +225,10 @@ export const StudentMobileShell: React.FC<StudentMobileShellProps> = ({
   const todayShamsi = useMemo(() => getTodayShamsi(), []);
   const todayDayName = useMemo(() => getShamsiDayOfWeekName(todayShamsi), [todayShamsi]);
 
-  const displayName = (currentUser?.name || currentUser?.fullName || currentUser?.username || 'دانش‌پژوه')
+  const rawDisplayName = (currentUser?.name || currentUser?.fullName || currentUser?.username || 'دانش‌پژوه')
     .split('(')[0]
     .trim();
+  const displayName = formatStudentDisplayName(rawDisplayName, 'دانش‌پژوه');
 
   // Scroll to top cleanly ONLY when switching tabs, never on background syncs
   useEffect(() => {

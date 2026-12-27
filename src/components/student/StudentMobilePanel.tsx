@@ -7,7 +7,7 @@ import {
   ChevronLeft,
   Info,
 } from 'lucide-react';
-import { cn, getProgramDays } from '../../lib/utils';
+import { cn, formatStudentDisplayName, getProgramDays } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import {
   Program,
@@ -497,12 +497,12 @@ export const StudentMobilePanel: React.FC<StudentMobilePanelProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <StudentAvatar
               photoUrl={matchedStudent?.photoUrl || (currentUser as any)?.photoUrl}
-              name={displayName}
+              name={formatStudentDisplayName(matchedStudent || displayName, 'دانش‌پژوه')}
               className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-teal-500 font-black text-sm"
-              fallback={displayName[0] || 'ط'}
+              fallback={formatStudentDisplayName(matchedStudent || displayName, 'ط')[0] || 'ط'}
             />
             <div className="min-w-0">
-              <div className="text-xs font-black truncate">{displayName}</div>
+              <div className="text-xs font-black truncate">{formatStudentDisplayName(matchedStudent || displayName, 'دانش‌پژوه')}</div>
               <div className="text-[10px] text-slate-300 truncate">
                 {currentUser?.gradeLabel || 'سطح ۳'} · {todayDayName} {todayShamsi}
               </div>

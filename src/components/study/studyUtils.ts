@@ -1,5 +1,6 @@
 import { Student, StudyPeriod, PeriodicStudyLog, CourseStudyDetail } from '../../types';
 import { toEnglishDigits, shamsiToDate } from '../../lib/jalali';
+import { formatStudentDisplayName } from '../../lib/utils';
 
 export interface LogMetric {
   studyHours: number;
@@ -413,7 +414,7 @@ export function exportStudyStatsCSV(periods: StudyPeriod[], allLogs: PeriodicStu
       const startDateFa = p.startDate ? new Date(p.startDate).toLocaleDateString('fa-IR') : '';
       const endDateFa = p.endDate ? new Date(p.endDate).toLocaleDateString('fa-IR') : '';
 
-      csvContent += `"${p.title}","${startDateFa}","${endDateFa}","${student.name}","${student.grade || ''}",${metrics.studyMinutes},${metrics.discussionMinutes},${metrics.totalMinutes},${pMandatoryMinutes},${diffMandatory},${diffTotalAvg},${diffStudyAvg},${diffDiscAvg},"${statusMandatory}","${statusAvg}"\n`;
+      csvContent += `"${p.title}","${startDateFa}","${endDateFa}","${formatStudentDisplayName(student, '')}","${student.grade || ''}",${metrics.studyMinutes},${metrics.discussionMinutes},${metrics.totalMinutes},${pMandatoryMinutes},${diffMandatory},${diffTotalAvg},${diffStudyAvg},${diffDiscAvg},"${statusMandatory}","${statusAvg}"\n`;
     });
   });
 

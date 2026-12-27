@@ -33,7 +33,7 @@ import {
 } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useMentor } from '../context/MentorContext';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, resolveStudentDisplayNameFromList } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileHorizontalTabs, MobileSearchFilterBar } from './admin/mobile/MobileModulePrimitives';
@@ -442,7 +442,8 @@ export default function ArticleEvaluations() {
   const filteredReceivedArticles = receivedArticles.filter(art => {
     const matchesSearch = 
       art.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      art.studentName.toLowerCase().includes(searchQuery.toLowerCase());
+      art.studentName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      resolveStudentDisplayNameFromList(students, art.studentId, art.studentName, '').toLowerCase().includes(searchQuery.toLowerCase());
     const matchesGrade = gradeFilter === 'all' || art.studentGrade === gradeFilter || (gradeFilter === 'پایه ۷' && art.studentGrade?.includes('۷'));
     return matchesSearch && matchesGrade;
   });
@@ -646,7 +647,7 @@ export default function ArticleEvaluations() {
                       <div key={req.id} className="p-3.5 bg-slate-50/70 rounded-2xl border border-slate-200 space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-xs font-black text-slate-900 truncate">{req.studentName}</p>
+                            <p className="text-xs font-black text-slate-900 truncate">{resolveStudentDisplayNameFromList(students, req.studentId, req.studentName, 'طلبه')}</p>
                             <span className="text-[10px] text-slate-500 font-bold">{req.studentGrade || 'پایه ۷'} • {new Date(req.createdAt).toLocaleDateString('fa-IR')}</span>
                           </div>
                           <span className={cn(
@@ -709,7 +710,7 @@ export default function ArticleEvaluations() {
                         {filteredReqs.map(req => (
                           <tr key={req.id} className="hover:bg-slate-50 transition-colors">
                             <td className="p-3">
-                              <div className="font-bold text-slate-900">{req.studentName}</div>
+                              <div className="font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, req.studentId, req.studentName, 'طلبه')}</div>
                               <div className="text-[10px] text-slate-400">{req.studentGrade || 'پایه ۷'}</div>
                             </td>
                             <td className="p-3 font-bold text-indigo-900 max-w-xs">{req.articleTitle}</td>
@@ -837,7 +838,7 @@ export default function ArticleEvaluations() {
                             <div className="min-w-0 flex-1 space-y-1">
                               <p className="text-xs font-black text-indigo-950 leading-snug">{art.title}</p>
                               <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold text-slate-600">
-                                <span>{art.studentName}</span>
+                                <span>{resolveStudentDisplayNameFromList(students, art.studentId, art.studentName, 'طلبه')}</span>
                                 <span>•</span>
                                 <span>{art.studentGrade || '---'}</span>
                                 <span className="px-1.5 py-0.5 bg-white rounded border border-slate-200">{art.type === 'group' ? 'گروهی' : 'فردی'}</span>
@@ -926,7 +927,7 @@ export default function ArticleEvaluations() {
                                   />
                                 </td>
                                 <td className="p-3 font-bold text-indigo-950">{art.title}</td>
-                                <td className="p-3 font-bold text-slate-900">{art.studentName}</td>
+                                <td className="p-3 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, art.studentId, art.studentName, 'طلبه')}</td>
                                 <td className="p-3 text-center text-slate-500 font-bold">{art.studentGrade || '---'}</td>
                                 <td className="p-3 text-center">
                                   <span className="px-2 py-0.5 bg-slate-100 rounded-md text-[10px] text-slate-600 font-bold">

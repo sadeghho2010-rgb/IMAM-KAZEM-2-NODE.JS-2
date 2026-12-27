@@ -53,7 +53,7 @@ import {
   Loader2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { cn, getProgramDays, matchesGradeFilter } from '../lib/utils';
+import { cn, getProgramDays, matchesGradeFilter, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { localDb } from '../lib/localDb';
 import { emitSaveConfirmation } from '../lib/saveFeedback';
 import { useAuth } from '../context/AuthContext';
@@ -950,7 +950,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
       result = activeStudents.filter(s => String(s.grade || '').trim() === String(currentProgram.grade).trim());
     }
 
-    return result.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
+    return result.sort((a, b) => compareStudentsByLastName(a, b));
   }, [selectedProgramId, enrollments, currentProgram, students, isRepresentative, isOrdinaryStudent, representativePrograms, currentUser]);
 
   // Current Attendance Session Log for selected course & date
@@ -1415,7 +1415,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
     }));
     setJustifyingStudent(null);
     setJustificationReasonInput('');
-    showToast(`غیبت طلبه ${justifyingStudent.studentName} موجه گردید.`);
+    showToast(`غیبت طلبه ${formatStudentDisplayName(justifyingStudent.studentName, 'طلبه')} موجه گردید.`);
   };
 
   // Quick stats for current active session
@@ -2002,10 +2002,10 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         const titleB = (b as any)?.programTitleSummary || '';
         const comp = String(titleA).localeCompare(String(titleB), 'fa');
         if (comp !== 0) return comp;
-        return (b?.absentCount || 0) - (a?.absentCount || 0) || String(a?.student?.name || '').localeCompare(String(b?.student?.name || ''), 'fa');
+        return (b?.absentCount || 0) - (a?.absentCount || 0) || compareStudentsByLastName(a?.student, b?.student);
       });
     } else {
-      list.sort((a, b) => (b?.absentCount || 0) - (a?.absentCount || 0) || String(a?.student?.name || '').localeCompare(String(b?.student?.name || ''), 'fa'));
+      list.sort((a, b) => (b?.absentCount || 0) - (a?.absentCount || 0) || compareStudentsByLastName(a?.student, b?.student));
     }
 
     return list;
@@ -2063,13 +2063,18 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         rec.students.forEach(stItem => {
           const stObj = students.find(s => String(s.id) === String(stItem.studentId)) || {
             id: stItem.studentId,
-            name: stItem.studentName,
+            name: stItem.studentName || 'طلبه',
             nationalId: stItem.nationalId,
             grade: rec.grade
           };
 
           if (reportGradeFilter !== 'all' && stObj.grade !== reportGradeFilter) return;
-          if (reportSearchQuery && !stObj.name?.toLowerCase().includes(reportSearchQuery.toLowerCase()) && !stObj.nationalId?.includes(reportSearchQuery)) return;
+          if (reportSearchQuery) {
+            const rq = reportSearchQuery.toLowerCase();
+            const rawName = (stObj.name || '').toLowerCase();
+            const formattedName = formatStudentDisplayName(stObj, '').toLowerCase();
+            if (!rawName.includes(rq) && !formattedName.includes(rq) && !stObj.nationalId?.includes(reportSearchQuery)) return;
+          }
 
           if (!cEntry.studentsMap[stItem.studentId]) {
             cEntry.studentsMap[stItem.studentId] = {
@@ -2125,7 +2130,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
       if (!reportShowAllStudents) {
         stList = stList.filter(s => s.absentCount > 0 || s.excusedCount > 0);
       }
-      stList.sort((a, b) => (b?.absentCount || 0) - (a?.absentCount || 0) || String(a?.student?.name || '').localeCompare(String(b?.student?.name || ''), 'fa'));
+      stList.sort((a, b) => (b?.absentCount || 0) - (a?.absentCount || 0) || compareStudentsByLastName(a?.student, b?.student));
       return {
         ...cGroup,
         classEligibleDaysCount: cGroup.eligibleDatesSet.size,
@@ -2212,7 +2217,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
       refs.forEach(ref => {
         const st = resolveRepStudent(ref);
         const repKey = st ? st.id : ref.trim();
-        let repName = st ? (st.name || `${st.firstName || ''} ${st.lastName || ''}`.trim()) : ref.trim();
+        let repName = st ? formatStudentDisplayName(st, st.name) : formatStudentDisplayName(ref.trim(), ref.trim());
 
         // Prevent showing raw IDs as name if student wasn't matched
         if (repName.startsWith('stu_') || repName.startsWith('rep_') || repName.startsWith('rec_')) {
@@ -2332,7 +2337,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
 
     return resultList.sort((a, b) => {
       if (a.isFormerRep !== b.isFormerRep) return a.isFormerRep ? 1 : -1;
-      return (b?.commitmentPercent || 0) - (a?.commitmentPercent || 0) || String(a?.name || '').localeCompare(String(b?.name || ''), 'fa');
+      return (b?.commitmentPercent || 0) - (a?.commitmentPercent || 0) || compareStudentsByLastName(a?.name, b?.name);
     });
   }, [programs, students, users, attendanceRecords, repSearchQuery]);
 
@@ -2727,7 +2732,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
               'استاد مربوطه': cGroup.teacherName,
               'پایه': cGroup.grade,
               'تعداد روزهای مشمول': stItem.eligibleDaysCount,
-              'نام و نام خانوادگی طلبه': stItem.student.name,
+              'نام خانوادگی و نام طلبه': formatStudentDisplayName(stItem.student, stItem.student.name),
               'کد ملی': stItem.student.nationalId || '',
               'غیبت غیرموجه (موثر)': stItem.absentCount,
               'غیبت معادل تاخیر': (stItem as any).lateConvertedAbsences || 0,
@@ -2743,7 +2748,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         rows = studentReportList.map((item, idx) => {
           const row: Record<string, any> = {
             'ردیف': idx + 1,
-            'نام و نام خانوادگی طلبه': item.student.name,
+            'نام خانوادگی و نام طلبه': formatStudentDisplayName(item.student, item.student.name),
             'کد ملی': item.student.nationalId || '',
             'پایه تحصیلی': item.student.grade || '',
           };
@@ -2762,7 +2767,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
         // Export full per-student list
         rows = studentReportList.map((item, idx) => ({
           'ردیف': idx + 1,
-          'نام و نام خانوادگی طلبه': item.student.name,
+          'نام خانوادگی و نام طلبه': formatStudentDisplayName(item.student, item.student.name),
           'کد ملی': item.student.nationalId || '',
           'پایه تحصیلی': item.student.grade || '',
           'کلاس / درس مربوطه': (item as any).programTitleSummary || 'عمومی',
@@ -4955,7 +4960,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                           </span>
                           <div>
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-xs font-black text-slate-900">{student.name}</span>
+                              <span className="text-xs font-black text-slate-900">{formatStudentDisplayName(student, student.name)}</span>
                               {student.grade && (
                                 <span className="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.2 rounded border border-indigo-100">
                                   {student.grade}
@@ -5688,7 +5693,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                             {cGroup.studentsList.map((stItem, idx) => (
                               <tr key={stItem.student.id} className="hover:bg-slate-50/80 transition-colors">
                                 <td className="p-2.5 font-mono text-slate-400 font-bold">{idx + 1}</td>
-                                <td className="p-2.5 font-black text-slate-900">{stItem.student.name}</td>
+                                <td className="p-2.5 font-black text-slate-900">{formatStudentDisplayName(stItem.student, stItem.student.name)}</td>
                                 <td className="p-2.5 text-center font-mono font-bold text-slate-700">
                                   <span className="px-2 py-0.5 bg-slate-100 text-slate-800 rounded-md border border-slate-200">
                                     {stItem.eligibleDaysCount} روز
@@ -5759,7 +5764,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                           isOverThreshold ? "bg-rose-50/40 hover:bg-rose-50/70" : "hover:bg-slate-50/80"
                         )}>
                           <td className="p-3 font-mono text-slate-400 font-bold">{idx + 1}</td>
-                          <td className="p-3 font-black text-slate-900">{item.student.name}</td>
+                          <td className="p-3 font-black text-slate-900">{formatStudentDisplayName(item.student, item.student.name)}</td>
                           <td className="p-3 text-slate-600 font-bold">{item.student.grade || '---'}</td>
                           <td className="p-3 text-center">
                             {(item as any).recordingMethodSummary === 'self_reporting' ? (
@@ -5897,7 +5902,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                           <td className="p-3 font-mono text-slate-400 font-bold">{idx + 1}</td>
                           <td className="p-3 font-black text-slate-900">
                             <div className="flex items-center gap-1.5">
-                              <span>{item.student.name}</span>
+                              <span>{formatStudentDisplayName(item.student, item.student.name)}</span>
                               {isOverThreshold && (
                                 <span className="px-1.5 py-0.5 bg-rose-100 text-rose-800 text-[10px] font-black rounded-md border border-rose-200">
                                   مشمول اخطار
@@ -6629,7 +6634,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                           <CalendarCheck size={18} />
                         </span>
                         <div>
-                          <h3 className="text-sm font-black text-slate-900">{leaveReq.studentName} ({leaveReq.grade || 'نامشخص'})</h3>
+                          <h3 className="text-sm font-black text-slate-900">{formatStudentDisplayName(leaveReq.studentName, 'طلبه')} ({leaveReq.grade || 'نامشخص'})</h3>
                           <span className="text-[11px] text-slate-500 font-mono">
                             تاریخ ثبت: {new Date(leaveReq.createdAt).toLocaleDateString('fa-IR')}
                           </span>
@@ -7003,7 +7008,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
                   <CheckCircle2 size={16} className="text-emerald-600" />
-                  <span>موجه‌سازی غیبت طلبه {justifyingStudent.studentName}</span>
+                  <span>موجه‌سازی غیبت طلبه {formatStudentDisplayName(justifyingStudent.studentName, 'طلبه')}</span>
                 </h3>
                 <button
                   type="button"
@@ -7062,7 +7067,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-sm sm:text-base font-black text-slate-900">
-                      ریز جلسات و ویرایش وضعیت: {selectedStudentDrilldown.student.name}
+                      ریز جلسات و ویرایش وضعیت: {formatStudentDisplayName(selectedStudentDrilldown.student, selectedStudentDrilldown.student.name)}
                     </h3>
                     {selectedStudentDrilldown.student.grade && (
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
@@ -7340,7 +7345,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
 
               <div className="space-y-3 text-xs">
                 <div className="p-3 bg-rose-50/80 border border-rose-200 rounded-2xl space-y-1">
-                  <div className="font-bold text-rose-900">نام طلبه: {issuingWarningStudent.student.name}</div>
+                  <div className="font-bold text-rose-900">نام طلبه: {formatStudentDisplayName(issuingWarningStudent.student, issuingWarningStudent.student.name)}</div>
                   <div className="text-[11px] text-rose-700">
                     تعداد غیبت غیرموجه: <strong className="font-black text-rose-950 font-mono">{issuingWarningStudent.absentCount} جلسه</strong> (حد نصاب اخطار: {settings.unexcusedWarningThreshold || 3} جلسه)
                   </div>
@@ -7916,7 +7921,7 @@ export default function AttendanceAndStats({ initialStudentId }: AttendanceAndSt
                       <div key={st.id} className="p-2.5 bg-white border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition-all shadow-2xs">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="text-[10px] font-bold text-slate-400 w-5 text-center">{idx + 1}</span>
-                          <span className="text-xs font-bold text-slate-800 truncate">{st.name}</span>
+                          <span className="text-xs font-bold text-slate-800 truncate">{formatStudentDisplayName(st, st.name)}</span>
                           {st.studentCode && <span className="text-[10px] text-slate-400 font-mono">({st.studentCode})</span>}
                         </div>
                         <div className="flex items-center gap-1 shrink-0 flex-wrap">

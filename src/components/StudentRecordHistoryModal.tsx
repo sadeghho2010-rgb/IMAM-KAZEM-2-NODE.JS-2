@@ -34,7 +34,7 @@ import {
   ResearchRecord 
 } from '../types';
 import { localDb, isStudentActive } from '../lib/localDb';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName } from '../lib/utils';
 import { AttendanceRecord, StudentAttendanceItem } from './AttendanceAndStats';
 
 interface StudentRecordHistoryModalProps {
@@ -236,7 +236,7 @@ export default function StudentRecordHistoryModal({
             <div className="flex items-center gap-4">
               <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-indigo-50 border-2 border-indigo-200 shadow-sm flex items-center justify-center shrink-0">
                 {student.photoUrl ? (
-                  <img src={student.photoUrl} alt={student.name} className="w-full h-full object-cover" />
+                  <img src={student.photoUrl} alt={formatStudentDisplayName(student)} className="w-full h-full object-cover" />
                 ) : (
                   <User size={28} className="text-indigo-400" />
                 )}
@@ -244,7 +244,7 @@ export default function StudentRecordHistoryModal({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-lg font-black text-slate-900 leading-tight">
-                    پرونده و کارنامه جامع سوابق: {student.name}
+                    پرونده و کارنامه جامع سوابق: {formatStudentDisplayName(student)}
                   </h2>
                   
                   {/* Active vs Inactive Status Badge */}

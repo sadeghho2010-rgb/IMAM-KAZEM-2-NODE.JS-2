@@ -48,7 +48,7 @@ import {
 import { TIME_SLOTS_15MIN } from '../../lib/oralExamScopeSeeds';
 import { exportBulletinBoardExcel, exportOralExamA5WordDoc, exportPeriodResultsExcel } from './OralExamDocGenerator';
 import { localDb } from '../../lib/localDb';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import ShamsiDatePicker from '../ShamsiDatePicker';
 import { useIsAdminMobile } from '../admin/mobile/AdminMobileContext';
@@ -487,8 +487,9 @@ export default function CreateOralExamWizard({
       if (studentSearchGradeFilter !== 'all' && s.grade !== studentSearchGradeFilter) return false;
       if (!studentSearchQuery.trim()) return true;
       const term = studentSearchQuery.trim().toLowerCase();
-      return s.name.toLowerCase().includes(term) || (s.nationalId && s.nationalId.includes(term));
-    }).slice(0, 20);
+      const formatted = formatStudentDisplayName(s, '').toLowerCase();
+      return s.name.toLowerCase().includes(term) || formatted.includes(term) || (s.nationalId && s.nationalId.includes(term));
+    }).sort(compareStudentsByLastName).slice(0, 20);
   }, [students, participatingStudentIds, studentSearchGradeFilter, studentSearchQuery]);
 
   // -------------------------------------------------------------
@@ -1502,7 +1503,7 @@ export default function CreateOralExamWizard({
                                   className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer pointer-events-none"
                                 />
                                 <div>
-                                  <span className="font-bold text-slate-900">{st.name}</span>
+                                  <span className="font-bold text-slate-900">{formatStudentDisplayName(st, 'طلبه')}</span>
                                   <span className="text-slate-400 text-[11px] mr-2">({st.grade || 'نامشخص'})</span>
                                 </div>
                               </div>
@@ -1560,6 +1561,7 @@ export default function CreateOralExamWizard({
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 max-h-72 overflow-y-auto p-1 border border-slate-200 rounded-2xl bg-slate-50/50">
                   {students
                     .filter(s => s.grade === targetGrade || participatingStudentIds.includes(s.id))
+                    .sort(compareStudentsByLastName)
                     .map(st => {
                       const isSelected = participatingStudentIds.includes(st.id);
                       return (
@@ -1574,7 +1576,7 @@ export default function CreateOralExamWizard({
                           )}
                         >
                           <div className="truncate">
-                            <div className="truncate">{st.name}</div>
+                            <div className="truncate">{formatStudentDisplayName(st, 'طلبه')}</div>
                             <div className="text-[10px] font-mono text-slate-400">{st.grade || targetGrade}</div>
                           </div>
 
@@ -1719,7 +1721,7 @@ export default function CreateOralExamWizard({
                     <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
                       <div className="min-w-0">
                         <div className="font-black text-sm text-slate-900 truncate">
-                          {idx + 1}. {rec.studentName}
+                          {idx + 1}. {resolveStudentDisplayNameFromList(students, stId, rec.studentName, 'طلبه')}
                         </div>
                         <div className="text-[10px] text-slate-500 font-mono mt-0.5">
                           {rec.grade || targetGrade} {rec.phone ? `· ${rec.phone}` : ''}
@@ -1921,7 +1923,7 @@ export default function CreateOralExamWizard({
 
                       {/* Student Profile */}
                       <td className="py-3 px-3">
-                        <div className="font-extrabold text-slate-900">{rec.studentName}</div>
+                        <div className="font-extrabold text-slate-900">{resolveStudentDisplayNameFromList(students, stId, rec.studentName, 'طلبه')}</div>
                         <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1 font-mono">
                           <span>{rec.grade || targetGrade}</span>
                           {rec.phone && <span>· {rec.phone}</span>}
@@ -2271,7 +2273,7 @@ export default function CreateOralExamWizard({
                     <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
                       <div className="min-w-0">
                         <div className="font-black text-sm text-slate-900 truncate">
-                          {idx + 1}. {rec.studentName}
+                          {idx + 1}. {resolveStudentDisplayNameFromList(students, stId, rec.studentName, 'طلبه')}
                         </div>
                         <div className="text-[10px] text-slate-500 font-mono">
                           ساعت {rec.examTime || '-'} · {rec.grade || targetGrade}
@@ -2392,7 +2394,7 @@ export default function CreateOralExamWizard({
                       
                       {/* Name */}
                       <td className="py-3 px-3">
-                        <div className="font-extrabold text-slate-900">{rec.studentName}</div>
+                        <div className="font-extrabold text-slate-900">{resolveStudentDisplayNameFromList(students, stId, rec.studentName, 'طلبه')}</div>
                         <div className="text-[10px] text-slate-400 font-mono">{rec.phone || rec.grade}</div>
                       </td>
 
@@ -2542,7 +2544,7 @@ export default function CreateOralExamWizard({
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h4 className="font-bold text-base text-slate-900">
-                ثبت نظر و ارزیابی استاد ممتحن برای «{activeNoteStudent.studentName}»
+                ثبت نظر و ارزیابی استاد ممتحن برای «{resolveStudentDisplayNameFromList(students, activeNoteStudent.studentId, activeNoteStudent.studentName, 'طلبه')}»
               </h4>
               <button onClick={() => setActiveNoteStudent(null)} className="text-slate-400 hover:text-slate-600">
                 <X size={18} />
@@ -2668,13 +2670,13 @@ export default function CreateOralExamWizard({
                       <StudentAvatar
                         eager
                         photoUrl={student?.photoUrl || (student as any)?.photo}
-                        name={rec.studentName}
+                        name={formatStudentDisplayName(student || rec.studentName, 'طلبه')}
                         className="w-16 h-20 rounded-lg bg-slate-200 border border-slate-300"
                         fallback={<span className="text-[11px] text-slate-400 font-bold">محل عکس</span>}
                       />
 
                       <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 flex-1">
-                        <div><b>نام و نام خانوادگی:</b> <span className="font-extrabold text-sm text-slate-900">{rec.studentName}</span></div>
+                        <div><b>نام و نام خانوادگی:</b> <span className="font-extrabold text-sm text-slate-900">{formatStudentDisplayName(student || rec.studentName, 'طلبه')}</span></div>
                         <div><b>پایه تحصیلی:</b> <span className="font-bold">{rec.grade || targetGrade}</span></div>
                         <div><b>شماره تماس:</b> <span className="font-mono text-slate-700">{rec.phone || student?.phone || '-'}</span></div>
                         <div><b>کد ملی:</b> <span className="font-mono text-slate-700">{rec.nationalId || student?.nationalId || '-'}</span></div>
@@ -2839,11 +2841,11 @@ export default function CreateOralExamWizard({
                                 <StudentAvatar
                                   eager
                                   photoUrl={student?.photoUrl || (student as any)?.photo}
-                                  name={rec.studentName}
+                                  name={formatStudentDisplayName(student || rec.studentName, 'طلبه')}
                                   className="w-8 h-10 rounded-md bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-500"
-                                  fallback={(rec.studentName || 'ط').charAt(0)}
+                                  fallback={formatStudentDisplayName(student || rec.studentName, 'ط').charAt(0)}
                                 />
-                                <span>{rec.studentName}</span>
+                                <span>{formatStudentDisplayName(student || rec.studentName, 'طلبه')}</span>
                               </div>
                             </td>
                             <td className="p-2.5 text-slate-500">{rec.grade || targetGrade}</td>

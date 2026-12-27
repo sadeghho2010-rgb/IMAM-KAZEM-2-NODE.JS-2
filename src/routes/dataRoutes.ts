@@ -237,9 +237,12 @@ async function getStudentAuthoritativeLeavePrograms(studentCandidates: string[])
     }
 
     const rosterIds = parseProgramStudentIdsList(prog.studentIds).map((id) => id.toLowerCase());
-    const inProgramRoster = rosterIds.some((id) => candidateSet.has(id));
+    const hasExplicitRoster = Boolean(prog.hasExplicitEnrollment) || rosterIds.length > 0;
+    const isEnrolled = hasExplicitRoster
+      ? rosterIds.some((id) => candidateSet.has(id))
+      : hasActiveEnroll;
 
-    if (hasActiveEnroll || inProgramRoster) {
+    if (isEnrolled) {
       matched.push({
         id: String(prog.id),
         title: String(prog.title || '').trim(),

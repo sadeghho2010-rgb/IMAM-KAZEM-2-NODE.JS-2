@@ -43,7 +43,7 @@ import {
   Save
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import { useAuth } from '../../context/AuthContext';
 import { ShamsiDatePicker } from '../ShamsiDatePicker';
@@ -328,7 +328,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       setNewDebtTitle('');
       setNewDebtAmount('');
       setNewDebtMonthly('');
-      showToast(`بدهی جدید برای ${selectedStudentForDebtDetail.studentName} با موفقیت ثبت شد.`);
+      showToast(`بدهی جدید برای ${resolveStudentDisplayNameFromList(students, selectedStudentForDebtDetail.studentId, selectedStudentForDebtDetail.studentName)} با موفقیت ثبت شد.`);
     } catch (e: any) {
       showToast(`خطا در ثبت بدهی: ${e?.message || 'مشکل در ذخیره‌سازی ابری'}`);
     }
@@ -1021,7 +1021,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
   // Filtered Students List
   // -------------------------------------------------------------
   const filteredStudents = useMemo(() => {
-    return students.filter(s => {
+    return [...students].filter(s => {
       // Scope filtering for mechanized calculation
       if (currentSubTab === 'mechanized_calc') {
         if (calcScopeMode === 'grade' && s.grade !== selectedCalcGrade) return false;
@@ -1030,13 +1030,13 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       if (gradeFilter !== 'all' && s.grade !== gradeFilter) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
-        const matchName = s.name?.toLowerCase().includes(q);
+        const matchName = s.name?.toLowerCase().includes(q) || formatStudentDisplayName(s).toLowerCase().includes(q);
         const matchNat = s.nationalId?.includes(q);
         const matchInst = s.instituteCode?.includes(q);
         if (!matchName && !matchNat && !matchInst) return false;
       }
       return true;
-    });
+    }).sort(compareStudentsByLastName);
   }, [students, gradeFilter, searchQuery, currentSubTab, calcScopeMode, selectedCalcGrade, selectedCalcStudentId]);
 
   // -------------------------------------------------------------
@@ -1632,7 +1632,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
     try {
       const rows = calculatedTuitions.map((item, index) => ({
         'ردیف': index + 1,
-        'نام و نام خانوادگی طلبه': item.studentName,
+        'نام و نام خانوادگی طلبه': resolveStudentDisplayNameFromList(students, item.studentId, item.studentName),
         'پایه': item.grade,
         'کد ملی': item.nationalId || '-',
         'شماره شبا (بانک)': item.bankSheba || item.bankAccount || '-',
@@ -1680,7 +1680,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
     try {
       const rows = calculatedTuitions.map((item, index) => ({
         'ردیف': index + 1,
-        'نام طلبه': item.studentName,
+        'نام طلبه': resolveStudentDisplayNameFromList(students, item.studentId, item.studentName),
         'پایه': item.grade,
         'کد ملی': item.nationalId || '-',
         'شماره حساب/شبا': item.bankSheba || item.bankAccount || '-',
@@ -1726,10 +1726,10 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
   const handleExportArchivedDetailedExcel = () => {
     if (!selectedArchivedPeriod) return;
     try {
-      const calcs = selectedArchivedPeriod.calculations || [];
+      const calcs = [...(selectedArchivedPeriod.calculations || [])].sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName }));
       const rows = calcs.map((item, index) => ({
         'ردیف': index + 1,
-        'نام طلبه': item.studentName,
+        'نام طلبه': resolveStudentDisplayNameFromList(students, item.studentId, item.studentName),
         'پایه': item.grade,
         'کد ملی': item.nationalId || '-',
         'شماره حساب/شبا': item.bankSheba || item.bankAccount || '-',
@@ -1813,10 +1813,10 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
   const handleExportArchivedUpperManagementExcel = () => {
     if (!selectedArchivedPeriod) return;
     try {
-      const calcs = selectedArchivedPeriod.calculations || [];
+      const calcs = [...(selectedArchivedPeriod.calculations || [])].sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName }));
       const rows = calcs.map((item, index) => ({
         'ردیف': index + 1,
-        'نام و نام خانوادگی طلبه': item.studentName,
+        'نام و نام خانوادگی طلبه': resolveStudentDisplayNameFromList(students, item.studentId, item.studentName),
         'پایه': item.grade,
         'کد ملی': item.nationalId || '-',
         'شماره شبا / حساب بانکی': item.bankSheba || item.bankAccount || '-',
@@ -1913,14 +1913,15 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
 
   const handleDeleteArchivedStudentRow = (studentId: string, studentName: string) => {
     if (!selectedArchivedPeriod) return;
-    if (!window.confirm(`آیا از حذف اطلاعات «${studentName}» از این دوره بایگانی اطمینان دارید؟`)) return;
+    const displayName = resolveStudentDisplayNameFromList(students, studentId, studentName);
+    if (!window.confirm(`آیا از حذف اطلاعات «${displayName}» از این دوره بایگانی اطمینان دارید؟`)) return;
     const updatedCalcs = (selectedArchivedPeriod.calculations || []).filter(c => c.studentId !== studentId);
     setSelectedArchivedPeriod({
       ...selectedArchivedPeriod,
       calculations: updatedCalcs
     });
     setIsArchivedModified(true);
-    showToast(`اطلاعات ${studentName} از دوره حذف گردید.`);
+    showToast(`اطلاعات ${displayName} از دوره حذف گردید.`);
   };
 
   // Print slip handler
@@ -2386,8 +2387,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                         className="bg-transparent text-xs font-bold text-slate-900 outline-none cursor-pointer max-w-xs"
                       >
                         <option value="">-- انتخاب طلبه --</option>
-                        {students.map(s => (
-                          <option key={s.id} value={s.id}>{s.name} (پایه {s.grade || ''})</option>
+                        {[...students].sort(compareStudentsByLastName).map(s => (
+                          <option key={s.id} value={s.id}>{formatStudentDisplayName(s)} (پایه {s.grade || ''})</option>
                         ))}
                       </select>
                     </div>
@@ -2649,7 +2650,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                           <tr key={calc.studentId} className="hover:bg-slate-50/70 transition-colors">
                             <td className="py-3 px-3 font-mono text-slate-400">{idx + 1}</td>
                             <td className="py-3 px-3">
-                              <span className="font-bold text-slate-900 block">{calc.studentName}</span>
+                              <span className="font-bold text-slate-900 block">{resolveStudentDisplayNameFromList(students, calc.studentId, calc.studentName)}</span>
                               <span className="text-[10px] text-slate-400 font-mono">
                                 {calc.nationalId || calc.instituteCode || '---'}
                               </span>
@@ -2854,7 +2855,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                           <tr key={calc.studentId} className="hover:bg-slate-50/70 transition-colors">
                             <td className="py-3 px-2 text-center font-mono text-slate-400">{idx + 1}</td>
                             <td className="py-3 px-2">
-                              <span className="font-bold text-slate-900 block">{calc.studentName}</span>
+                              <span className="font-bold text-slate-900 block">{resolveStudentDisplayNameFromList(students, calc.studentId, calc.studentName)}</span>
                               <span className="text-[10px] text-slate-400 font-mono">
                                 {calc.nationalId || '---'}
                               </span>
@@ -3402,16 +3403,19 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                     {(selectedArchivedPeriod.calculations || [])
                       .filter(calc => {
                         const matchGrade = archivedGradeFilter === 'all' || calc.grade === archivedGradeFilter;
-                        const matchSearch = !archivedSearchQuery || 
-                          calc.studentName.toLowerCase().includes(archivedSearchQuery.toLowerCase()) ||
+                        const q = archivedSearchQuery.toLowerCase();
+                        const matchSearch = !q || 
+                          calc.studentName.toLowerCase().includes(q) ||
+                          resolveStudentDisplayNameFromList(students, calc.studentId, calc.studentName).toLowerCase().includes(q) ||
                           (calc.nationalId && calc.nationalId.includes(archivedSearchQuery));
                         return matchGrade && matchSearch;
                       })
+                      .sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName }))
                       .map((calc, idx) => (
                         <tr key={calc.studentId} className="hover:bg-slate-50/70 transition-colors">
                           <td className="py-3 px-2 text-center font-mono text-slate-400">{idx + 1}</td>
                           <td className="py-3 px-3">
-                            <span className="font-bold text-slate-900 block">{calc.studentName}</span>
+                            <span className="font-bold text-slate-900 block">{resolveStudentDisplayNameFromList(students, calc.studentId, calc.studentName)}</span>
                             <span className="text-[10px] text-slate-400 font-mono">{calc.nationalId || '---'}</span>
                           </td>
                           <td className="py-3 px-2 text-center text-slate-600 font-bold">{calc.grade}</td>
@@ -3557,9 +3561,9 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                       onChange={e => setReportSelectedStudentId(e.target.value)}
                       className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer min-w-[180px]"
                     >
-                      {students.map(s => (
+                      {[...students].sort(compareStudentsByLastName).map(s => (
                         <option key={s.id} value={s.id}>
-                          {s.name} ({s.grade || 'عمومی'})
+                          {formatStudentDisplayName(s)} ({s.grade || 'عمومی'})
                         </option>
                       ))}
                     </select>
@@ -3743,7 +3747,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                         </div>
 
                         <div className="text-left font-mono text-xs space-y-1">
-                          <div className="font-bold text-slate-700">نام طلبه: <span className="text-slate-900 font-black">{c.studentName}</span></div>
+                          <div className="font-bold text-slate-700">نام طلبه: <span className="text-slate-900 font-black">{resolveStudentDisplayNameFromList(students, c.studentId, c.studentName)}</span></div>
                           <div className="text-slate-500">کد ملی: {c.nationalId || '---'} | پایه: {c.grade || '---'}</div>
                           <div className="text-slate-500">حساب/شبا: {c.bankSheba || c.bankAccount || '---'}</div>
                         </div>
@@ -4720,7 +4724,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                     فیش رسمی پرداخت شهریه و کارکرد
                   </span>
                   <h3 className="text-base font-black mt-0.5">
-                    {selectedSlipDetail.studentName} ({selectedSlipDetail.grade})
+                    {resolveStudentDisplayNameFromList(students, selectedSlipDetail.studentId, selectedSlipDetail.studentName)} ({selectedSlipDetail.grade})
                   </h3>
                   <div className="flex items-center gap-2 text-xs text-slate-400 font-mono mt-1">
                     <span>دوره: {selectedSlipDetail.periodTitle || 'شهریه جاری'}</span>
@@ -5145,7 +5149,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                       {calculatedTuitions.map((c, i) => (
                         <tr key={c.studentId}>
                           <td className="p-1.5 border-l border-slate-300 font-mono">{i + 1}</td>
-                          <td className="p-1.5 border-l border-slate-300 font-bold">{c.studentName}</td>
+                          <td className="p-1.5 border-l border-slate-300 font-bold">{resolveStudentDisplayNameFromList(students, c.studentId, c.studentName)}</td>
                           <td className="p-1.5 border-l border-slate-300">{c.grade}</td>
                           <td className="p-1.5 border-l border-slate-300 font-mono text-[10px]">{c.bankSheba || c.bankAccount || '---'}</td>
                           <td className="p-1.5 border-l border-slate-300 font-mono">{c.grossEarnedTuition.toLocaleString('fa-IR')}</td>
@@ -5193,7 +5197,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
             >
               <div className="p-6 bg-slate-900 text-white flex items-center justify-between">
                 <div>
-                  <h3 className="text-base font-black">تفصیل و مدیریت بدهی‌های {selectedStudentForDebtDetail.studentName}</h3>
+                  <h3 className="text-base font-black">تفصیل و مدیریت بدهی‌های {resolveStudentDisplayNameFromList(students, selectedStudentForDebtDetail.studentId, selectedStudentForDebtDetail.studentName)}</h3>
                   <span className="text-xs text-slate-400">پایه تحصیلی: {selectedStudentForDebtDetail.grade || 'نامشخص'}</span>
                 </div>
                 <button
@@ -5450,7 +5454,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                 <div className="flex items-center gap-2">
                   <Edit3 size={18} className="text-emerald-400" />
                   <div>
-                    <h3 className="text-base font-black">ویرایش پرونده زندگی و مالی {editingProfileStudent.name}</h3>
+                    <h3 className="text-base font-black">ویرایش پرونده زندگی و مالی {formatStudentDisplayName(editingProfileStudent)}</h3>
                     <span className="text-xs text-slate-400">{editingProfileStudent.grade}</span>
                   </div>
                 </div>
@@ -5638,7 +5642,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                       {selectedEduReportForPreview.items.map((it, idx) => (
                         <tr key={it.studentId || idx} className="hover:bg-slate-50">
                           <td className="py-2.5 px-3 font-mono text-slate-400">{idx + 1}</td>
-                          <td className="py-2.5 px-3 font-bold text-slate-900">{it.studentName}</td>
+                          <td className="py-2.5 px-3 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, it.studentId, it.studentName)}</td>
                           <td className="py-2.5 px-3 text-slate-600">{it.grade}</td>
                           <td className="py-2.5 px-3">
                             <span className={cn(

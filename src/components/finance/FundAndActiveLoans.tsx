@@ -22,7 +22,7 @@ import {
   FileText
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import { useAuth } from '../../context/AuthContext';
 import { getTodayShamsi } from '../../lib/jalali';
@@ -77,6 +77,7 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
   const [activeSubTab, setActiveSubTab] = useState<'loans' | 'savings_fund'>('loans');
   const [loans, setLoans] = useState<LoanItem[]>([]);
   const [contributions, setContributions] = useState<FundContributionItem[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<'all' | 'active' | 'settled'>('active');
@@ -114,10 +115,14 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [storedLoans, storedContribs] = await Promise.all([
+      const [storedLoans, storedContribs, storedStudents] = await Promise.all([
         localDb.getDocs<LoanItem>('finance_loans'),
-        localDb.getDocs<FundContributionItem>('finance_fund_contributions')
+        localDb.getDocs<FundContributionItem>('finance_fund_contributions'),
+        localDb.getDocs<Student>('students')
       ]);
+      if (Array.isArray(storedStudents)) {
+        setStudents(storedStudents);
+      }
 
       if (storedLoans && storedLoans.length > 0) {
         setLoans(storedLoans);
@@ -271,16 +276,22 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
 
   // Filtered loans
   const filteredLoans = useMemo(() => {
-    return loans.filter(l => {
-      const matchSearch = (l.studentName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (l.nationalId || '').includes(searchQuery) ||
-        (l.purpose || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (l.guarantorName || '').toLowerCase().includes(searchQuery.toLowerCase());
-      const matchStatus = selectedStatusFilter === 'all' || l.status === selectedStatusFilter;
-      const matchGrade = selectedGradeFilter === 'all' || l.grade === selectedGradeFilter;
-      return matchSearch && matchStatus && matchGrade;
-    });
-  }, [loans, searchQuery, selectedStatusFilter, selectedGradeFilter]);
+    const q = searchQuery.toLowerCase().trim();
+    return loans
+      .filter(l => {
+        const disp = resolveStudentDisplayNameFromList(students, l.studentId, l.studentName).toLowerCase();
+        const matchSearch = !q ||
+          (l.studentName || '').toLowerCase().includes(q) ||
+          disp.includes(q) ||
+          (l.nationalId || '').includes(searchQuery) ||
+          (l.purpose || '').toLowerCase().includes(q) ||
+          (l.guarantorName || '').toLowerCase().includes(q);
+        const matchStatus = selectedStatusFilter === 'all' || l.status === selectedStatusFilter;
+        const matchGrade = selectedGradeFilter === 'all' || l.grade === selectedGradeFilter;
+        return matchSearch && matchStatus && matchGrade;
+      })
+      .sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName }));
+  }, [loans, students, searchQuery, selectedStatusFilter, selectedGradeFilter]);
 
   const metrics = useMemo(() => {
     const activeLoans = loans.filter(l => l.status === 'active');
@@ -330,7 +341,7 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
     await localDb.setDoc('finance_loans', newLoan);
     setLoans(prev => [newLoan, ...prev]);
     setFundCashBalance(prev => Math.max(0, prev - amount));
-    showToast(`وام جدید به مبلغ ${amount.toLocaleString('fa-IR')} تومان به ${newStudentName} اعطا گردید.`);
+    showToast(`وام جدید به مبلغ ${amount.toLocaleString('fa-IR')} تومان به ${formatStudentDisplayName(newStudentName)} اعطا گردید.`);
     setIsAddLoanOpen(false);
     setNewStudentName('');
     setNewNationalId('');
@@ -383,7 +394,7 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
     if (activeSubTab === 'loans') {
       const data = filteredLoans.map((l, idx) => ({
         'ردیف': idx + 1,
-        'نام و نام خانوادگی طلبه': l.studentName,
+        'نام خانوادگی و نام طلبه': resolveStudentDisplayNameFromList(students, l.studentId, l.studentName),
         'کد ملی': l.nationalId,
         'پایه تحصیلی': l.grade,
         'مبلغ کل وام (تومان)': l.totalAmount,
@@ -402,9 +413,11 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
       XLSX.utils.book_append_sheet(wb, ws, 'تسهیلات و وام‌های فعال');
       XLSX.writeFile(wb, `گزارش_وام_های_فعال_${getTodayShamsi().replace(/\//g, '_')}.xlsx`);
     } else {
-      const data = contributions.map((c, idx) => ({
+      const data = [...contributions]
+        .sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName }))
+        .map((c, idx) => ({
         'ردیف': idx + 1,
-        'نام طلبه': c.studentName,
+        'نام طلبه': resolveStudentDisplayNameFromList(students, c.studentId, c.studentName),
         'کد ملی': c.nationalId,
         'پایه': c.grade,
         'پس‌انداز ماهانه (تومان)': c.monthlyContribution,
@@ -747,7 +760,7 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
                     <div key={l.id} className="bg-white rounded-2xl border border-slate-200/90 p-3.5 space-y-2.5 shadow-2xs">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <h3 className="text-xs font-black text-slate-900 truncate">{l.studentName}</h3>
+                          <h3 className="text-xs font-black text-slate-900 truncate">{resolveStudentDisplayNameFromList(students, l.studentId, l.studentName)}</h3>
                           <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
                             <span>{l.grade}</span>
                             <span aria-hidden="true">·</span>
@@ -863,7 +876,7 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
                         return (
                           <tr key={l.id} className="hover:bg-slate-50/80 transition-colors">
                             <td className="p-3.5">
-                              <div className="font-bold text-slate-900">{l.studentName}</div>
+                              <div className="font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, l.studentId, l.studentName)}</div>
                               <div className="text-[11px] text-slate-400 font-mono mt-0.5">کد ملی: {l.nationalId}</div>
                             </td>
                             <td className="p-3.5 text-center">
@@ -951,11 +964,11 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
         <div className="space-y-4">
           {isAdminMobile ? (
             <div className="space-y-2.5">
-              {contributions.map(c => (
+              {[...contributions].sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName })).map(c => (
                 <div key={c.id} className="bg-white rounded-2xl border border-slate-200/90 p-3.5 space-y-2.5 shadow-2xs">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="text-xs font-black text-slate-900 truncate">{c.studentName}</h3>
+                      <h3 className="text-xs font-black text-slate-900 truncate">{resolveStudentDisplayNameFromList(students, c.studentId, c.studentName)}</h3>
                       <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
                         <span>{c.grade}</span>
                         <span aria-hidden="true">·</span>
@@ -1005,10 +1018,10 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {contributions.map(c => (
+                    {[...contributions].sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName })).map(c => (
                       <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3.5">
-                          <div className="font-bold text-slate-900">{c.studentName}</div>
+                          <div className="font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, c.studentId, c.studentName)}</div>
                           <div className="text-[11px] text-slate-400 font-mono mt-0.5">کد ملی: {c.nationalId}</div>
                         </td>
                         <td className="p-3.5 text-center">
@@ -1061,7 +1074,7 @@ export default function FundAndActiveLoans({ onNavigateTab }: FundAndActiveLoans
             <div className={cn("p-4 bg-slate-50 rounded-2xl border border-slate-200 grid gap-2 text-xs", isAdminMobile ? "grid-cols-1" : "grid-cols-2")}>
               <div>
                 <span className="text-slate-500 font-bold">وام‌گیرنده: </span>
-                <span className="font-black text-slate-900">{selectedLoanBooklet.studentName}</span>
+                <span className="font-black text-slate-900">{resolveStudentDisplayNameFromList(students, selectedLoanBooklet.studentId, selectedLoanBooklet.studentName)}</span>
               </div>
               <div>
                 <span className="text-slate-500 font-bold">پایه: </span>

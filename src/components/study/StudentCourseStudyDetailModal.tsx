@@ -24,7 +24,7 @@ import {
   StudyDailyEntry
 } from '../../types';
 import { localDb } from '../../lib/localDb';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../lib/utils';
 import {
   getLogMetrics,
   getStudentCoreCourses,
@@ -334,11 +334,11 @@ export default function StudentCourseStudyDetailModal({
           <div className="bg-gradient-to-l from-slate-900 via-indigo-950 to-slate-900 text-white p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-4">
               <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-amber-300 font-black text-xl shadow-inner shrink-0">
-                {student.name?.charAt(0) || <User size={26} />}
+                {formatStudentDisplayName(student, '').charAt(0) || <User size={26} />}
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h3 className="text-lg sm:text-xl font-black text-white">{student.name}</h3>
+                  <h3 className="text-lg sm:text-xl font-black text-white">{formatStudentDisplayName(student, 'طلبه')}</h3>
                   <span className="px-3 py-1 rounded-xl bg-indigo-500/30 border border-indigo-400/30 text-indigo-100 text-xs font-black">
                     {normalizeGradeLabel(student.grade) || 'نامشخص'}
                   </span>

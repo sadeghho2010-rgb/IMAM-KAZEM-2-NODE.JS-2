@@ -25,7 +25,7 @@ import { localDb } from '../lib/localDb';
 import { emitSaveConfirmation } from '../lib/saveFeedback';
 import { Student, StudentComment, CommentPriority, OralExam, OralExamSubjectType } from '../types';
 import { useMentor } from '../context/MentorContext';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileSearchFilterBar } from './admin/mobile/MobileModulePrimitives';
@@ -151,7 +151,7 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
       // Fetch students
       const studentsListRaw = await localDb.getDocs<Student>('students');
       const studentsList = filterStudents(studentsListRaw, true);
-      studentsList.sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'fa'));
+      studentsList.sort((a, b) => compareStudentsByLastName(a, b));
       setStudents(studentsList);
 
       if (initialStudentId) {
@@ -195,7 +195,7 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
   const filteredActiveStudents = activeStudents.filter(s => {
     if (!searchStudentQuery.trim()) return true;
     const q = searchStudentQuery.toLowerCase();
-    return s.name.toLowerCase().includes(q) || (s.grade && s.grade.toLowerCase().includes(q));
+    return s.name.toLowerCase().includes(q) || formatStudentDisplayName(s).toLowerCase().includes(q) || (s.grade && s.grade.toLowerCase().includes(q));
   });
 
   // Comment Handlers
@@ -409,7 +409,7 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
       emitSaveConfirmation({
         variant: 'success',
         title: 'نمره ارزیابی امتحان شفاهی ثبت شد',
-        message: `نمره ${numericScore} برای درس «${examTitle.trim()}» (${selectedStudent.name}) با موفقیت در سرور ذخیره گردید.`
+        message: `نمره ${numericScore} برای درس «${examTitle.trim()}» (${formatStudentDisplayName(selectedStudent, selectedStudent.name)}) با موفقیت در سرور ذخیره گردید.`
       });
     } catch (err) {
       console.error("Error saving oral exam:", err);
@@ -526,13 +526,13 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-11 h-11 bg-indigo-50 text-indigo-700 rounded-2xl flex items-center justify-center font-black text-base shrink-0 overflow-hidden border border-indigo-100">
                           {student.photoUrl ? (
-                            <img src={student.photoUrl} alt={student.name} className="w-full h-full object-cover" />
+                            <img src={student.photoUrl} alt={formatStudentDisplayName(student, 'طلبه')} className="w-full h-full object-cover" />
                           ) : (
-                            student.name.charAt(0)
+                            formatStudentDisplayName(student, 'ط').charAt(0)
                           )}
                         </div>
                         <div className="min-w-0">
-                          <h3 className="text-sm font-black text-slate-900 truncate">{student.name}</h3>
+                          <h3 className="text-sm font-black text-slate-900 truncate">{formatStudentDisplayName(student, 'طلبه')}</h3>
                           <p className="text-[11px] text-slate-400 font-bold mt-0.5">
                             پایه {student.grade || 'نامشخص'}
                           </p>
@@ -620,14 +620,14 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
                   <div className="flex items-center gap-3">
                     <div className="w-12 h-12 bg-indigo-50 group-hover:bg-indigo-600 text-indigo-700 group-hover:text-white rounded-2xl flex items-center justify-center font-black text-lg transition-all shrink-0 overflow-hidden">
                       {student.photoUrl ? (
-                        <img src={student.photoUrl} alt={student.name} className="w-full h-full object-cover" />
+                        <img src={student.photoUrl} alt={formatStudentDisplayName(student, 'طلبه')} className="w-full h-full object-cover" />
                       ) : (
-                        student.name.charAt(0)
+                        formatStudentDisplayName(student, 'ط').charAt(0)
                       )}
                     </div>
                     <div>
                       <h3 className="text-base font-black text-slate-800 group-hover:text-indigo-600 transition-colors">
-                        {student.name}
+                        {formatStudentDisplayName(student, 'طلبه')}
                       </h3>
                       <p className="text-xs text-slate-400 font-bold mt-0.5">
                         پایه {student.grade || 'نامشخص'}
@@ -690,13 +690,13 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 bg-indigo-600 text-white rounded-2xl flex items-center justify-center font-black text-base shrink-0 overflow-hidden">
                   {selectedStudent.photoUrl ? (
-                    <img src={selectedStudent.photoUrl} alt={selectedStudent.name} className="w-full h-full object-cover" />
+                    <img src={selectedStudent.photoUrl} alt={formatStudentDisplayName(selectedStudent, 'طلبه')} className="w-full h-full object-cover" />
                   ) : (
-                    selectedStudent.name.charAt(0)
+                    formatStudentDisplayName(selectedStudent, 'ط').charAt(0)
                   )}
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base font-black text-slate-900 truncate">{selectedStudent.name}</h2>
+                  <h2 className="text-base font-black text-slate-900 truncate">{formatStudentDisplayName(selectedStudent, 'طلبه')}</h2>
                   <p className="text-[11px] text-slate-500 mt-0.5 font-bold">
                     پایه {selectedStudent.grade || 'نامشخص'} • {studentComments.length} ارزیابی • {studentOralExams.length} شفاهی
                   </p>
@@ -739,13 +739,13 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 bg-indigo-600 text-white rounded-2xl flex items-center justify-center font-black text-lg shrink-0 overflow-hidden">
                     {selectedStudent.photoUrl ? (
-                      <img src={selectedStudent.photoUrl} alt={selectedStudent.name} className="w-full h-full object-cover" />
+                      <img src={selectedStudent.photoUrl} alt={formatStudentDisplayName(selectedStudent, selectedStudent.name)} className="w-full h-full object-cover" />
                     ) : (
-                      selectedStudent.name.charAt(0)
+                      formatStudentDisplayName(selectedStudent, selectedStudent.name).charAt(0)
                     )}
                   </div>
                   <div>
-                    <h2 className="text-xl font-black text-slate-900">{selectedStudent.name}</h2>
+                    <h2 className="text-xl font-black text-slate-900">{formatStudentDisplayName(selectedStudent, selectedStudent.name)}</h2>
                     <p className="text-xs text-slate-500 mt-0.5 font-bold">
                       پایه {selectedStudent.grade || 'نامشخص'} • {studentComments.length} صحبت/ارزیابی • {studentOralExams.length} امتحان شفاهی
                     </p>
@@ -1192,7 +1192,7 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
                   </div>
                   <div>
                     <h3 className="text-base font-black text-white">
-                      {editingComment ? 'ویرایش صحبت' : `ثبت صحبت برای ${selectedStudent.name}`}
+                      {editingComment ? 'ویرایش صحبت' : `ثبت صحبت برای ${formatStudentDisplayName(selectedStudent, selectedStudent.name)}`}
                     </h3>
                     <p className="text-xs text-slate-300 mt-0.5">
                       درجه اهمیت و متن صحبت یا ارزیابی را مشخص کنید
@@ -1472,7 +1472,7 @@ export default function StudentComments({ initialStudentId }: StudentCommentsPro
                   </div>
                   <div>
                     <h3 className="text-base font-black text-white">
-                      {editingOralExam ? 'ویرایش نمره امتحان شفاهی' : `ثبت نمره امتحان شفاهی برای ${selectedStudent.name}`}
+                      {editingOralExam ? 'ویرایش نمره امتحان شفاهی' : `ثبت نمره امتحان شفاهی برای ${formatStudentDisplayName(selectedStudent, selectedStudent.name)}`}
                     </h3>
                     <p className="text-xs text-amber-200/80 mt-0.5">
                       اطلاعات ماده درسی، نمره و نظرات استاد ممتحن را وارد نمایید

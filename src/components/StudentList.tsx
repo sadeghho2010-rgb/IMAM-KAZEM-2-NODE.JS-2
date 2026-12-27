@@ -49,7 +49,7 @@ import { Student, Program, Enrollment, StudentDeactivationReason } from '../type
 import { useMentor } from '../context/MentorContext';
 import { useAuth, STUDENT_DEFAULT_ALLOWED_TABS } from '../context/AuthContext';
 import { AppUser } from '../types/auth';
-import { cn, matchesGradeFilter } from '../lib/utils';
+import { cn, matchesGradeFilter, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import DeactivationModal from './DeactivationModal';
 import StudentRecordHistoryModal from './StudentRecordHistoryModal';
@@ -153,37 +153,43 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
     return undefined;
   };
 
-  // Helper to reliably resolve a student's full name, avoiding 'نامشخص' or generic 'طلبه'
+  // Helper to reliably resolve a student's surname-first display name, avoiding 'نامشخص' or generic 'طلبه'
   const getStudentDisplayName = (student: Student): string => {
     if (!student) return 'طلبه';
-    
+
+    const fn = String(student.firstName || '').trim();
+    const ln = String(student.lastName || '').trim();
+    if (fn && ln) {
+      return formatStudentDisplayName(student, 'طلبه');
+    }
+
     // 1. Direct name
     if (student.name && student.name !== 'نامشخص' && student.name !== 'طلبه' && student.name.trim()) {
-      return student.name.trim();
+      return formatStudentDisplayName(student.name.trim(), 'طلبه');
     }
     // 2. fullName
     if ((student as any).fullName && (student as any).fullName !== 'نامشخص' && (student as any).fullName !== 'طلبه' && (student as any).fullName.trim()) {
-      return (student as any).fullName.trim();
+      return formatStudentDisplayName((student as any).fullName.trim(), 'طلبه');
     }
     // 3. studentName
     if ((student as any).studentName && (student as any).studentName !== 'نامشخص' && (student as any).studentName !== 'طلبه' && (student as any).studentName.trim()) {
-      return (student as any).studentName.trim();
+      return formatStudentDisplayName((student as any).studentName.trim(), 'طلبه');
     }
     // 4. firstName + lastName
-    const fnLn = `${student.firstName || ''} ${student.lastName || ''}`.trim();
+    const fnLn = formatStudentDisplayName(student, '');
     if (fnLn && fnLn !== 'نامشخص' && fnLn !== 'طلبه') {
       return fnLn;
     }
     // 5. User account linked name
     const acc = getStudentAccount(student);
-    if (acc?.name && acc.name !== 'نامشخص' && acc.name !== 'طلبه' && acc.name.trim()) return acc.name.trim();
-    if (acc?.fullName && acc.fullName !== 'نامشخص' && acc.fullName !== 'طلبه' && acc.fullName.trim()) return acc.fullName.trim();
+    if (acc?.name && acc.name !== 'نامشخص' && acc.name !== 'طلبه' && acc.name.trim()) return formatStudentDisplayName(acc.name.trim(), 'طلبه');
+    if (acc?.fullName && acc.fullName !== 'نامشخص' && acc.fullName !== 'طلبه' && acc.fullName.trim()) return formatStudentDisplayName(acc.fullName.trim(), 'طلبه');
     
     // 6. National code fallback
     const nat = student.nationalId || (student as any).national_id || (student as any).nationalCode;
     if (nat && nat !== '---') return `طلبه (کد ملی: ${nat})`;
 
-    return student.name && student.name !== 'نامشخص' ? student.name : 'طلبه';
+    return student.name && student.name !== 'نامشخص' ? formatStudentDisplayName(student.name, 'طلبه') : 'طلبه';
   };
 
   // Helper to reliably resolve a student's national ID
@@ -505,11 +511,12 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
 
       const data = onlyActive ? allData.filter(s => isStudentActive(s)) : allData;
       
-      // Sort by grade (numerically if possible)
+      // Sort by grade (numerically if possible), then surname-first alphabetically
       const sortedData = data.sort((a, b) => {
         const gradeA = a.grade || '99';
         const gradeB = b.grade || '99';
-        return gradeA.localeCompare(gradeB, 'fa', { numeric: true });
+        const gCmp = gradeA.localeCompare(gradeB, 'fa', { numeric: true });
+        return gCmp !== 0 ? gCmp : compareStudentsByLastName(a, b);
       });
       
       // Only trigger re-render if data has changed
@@ -1091,10 +1098,15 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
 
     const XLSX = await import('xlsx');
 
-    const exportData = students.map((s, index) => ({
+    const sortedForExport = [...students].sort((a, b) => {
+      const gCmp = (a.grade || '99').localeCompare(b.grade || '99', 'fa', { numeric: true });
+      return gCmp !== 0 ? gCmp : compareStudentsByLastName(a, b);
+    });
+
+    const exportData = sortedForExport.map((s, index) => ({
       'ردیف': index + 1,
       'پایه تحصیلی': s.grade || '',
-      'نام و نام خانوادگی': s.name,
+      'نام خانوادگی و نام': formatStudentDisplayName(s, s.name || ''),
       'کد ملی': s.nationalId || '',
       'شماره تماس': s.phoneNumber || '',
       'کد مرکز مدیریت': s.managementCenterCode || '',
@@ -1180,6 +1192,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
       const matchesSearch = 
         !searchTerm ||
         s.name?.toLowerCase().includes(searchTerm.toLowerCase()) || 
+        formatStudentDisplayName(s).toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.nationalId?.includes(searchTerm) ||
         s.phoneNumber?.includes(searchTerm) ||
         s.managementCenterCode?.includes(searchTerm) ||
@@ -1228,7 +1241,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
         const gB = b.grade || '99';
         cmp = gA.localeCompare(gB, 'fa', { numeric: true });
       } else if (sortBy === 'name') {
-        cmp = (a.name || '').localeCompare(b.name || '', 'fa');
+        cmp = compareStudentsByLastName(a, b);
       } else if (sortBy === 'maritalStatus') {
         cmp = (a.maritalStatus || '').localeCompare(b.maritalStatus || '', 'fa');
       } else if (sortBy === 'livingStatus') {
@@ -1250,7 +1263,7 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
       }
 
       if (cmp === 0) {
-        cmp = (a.name || '').localeCompare(b.name || '', 'fa');
+        cmp = compareStudentsByLastName(a, b);
       }
 
       return sortOrder === 'asc' ? cmp : -cmp;
@@ -3165,22 +3178,22 @@ export default function StudentList({ onlyActive = false, initialStudentId }: St
                                   {st.photoUrl ? (
                                     <img
                                       src={st.photoUrl}
-                                      alt={st.name || ''}
+                                      alt={getStudentDisplayName(st)}
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        setZoomedPhoto({ url: st.photoUrl!, name: st.name || 'طلبه' });
+                                        setZoomedPhoto({ url: st.photoUrl!, name: getStudentDisplayName(st) });
                                       }}
                                       title="کلیک برای بزرگ‌نمایی عکس"
                                       className="w-7 h-7 rounded-full object-cover border border-slate-200 cursor-zoom-in hover:ring-2 hover:ring-indigo-400 transition-all"
                                     />
                                   ) : (
                                     <div className="w-7 h-7 rounded-full bg-slate-200 flex items-center justify-center text-slate-500 font-bold text-[10px]">
-                                      {st.name?.charAt(0) || 'ط'}
+                                      {getStudentDisplayName(st).charAt(0) || 'ط'}
                                     </div>
                                   )}
                                   <div>
                                     <div className="flex items-center gap-1.5">
-                                      <span className="font-bold">{st.name}</span>
+                                      <span className="font-bold">{getStudentDisplayName(st)}</span>
                                       {st.grade && <span className="text-[11px] text-slate-500">({st.grade})</span>}
                                     </div>
                                     <div className="text-[10px] text-slate-400 mt-0.5">

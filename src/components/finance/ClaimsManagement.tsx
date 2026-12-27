@@ -32,7 +32,7 @@ import {
   Calendar
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { localDb } from '../../lib/localDb';
 import { useAuth } from '../../context/AuthContext';
 import { getTodayShamsi } from '../../lib/jalali';
@@ -453,7 +453,11 @@ export default function ClaimsManagement({ onNavigateTab }: ClaimsManagementProp
       // Search
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const matchName = (c.studentName || c.targetName || '').toLowerCase().includes(q);
+        const rawName = (c.studentName || c.targetName || '').toLowerCase();
+        const dispName = (c.targetType || 'student') === 'student'
+          ? resolveStudentDisplayNameFromList(students, c.studentId || c.targetId, c.studentName || c.targetName).toLowerCase()
+          : '';
+        const matchName = rawName.includes(q) || (dispName && dispName.includes(q));
         const matchNat = (c.nationalId || '').includes(q);
         const matchTitle = (c.claimTitle || '').toLowerCase().includes(q);
         const matchRole = (c.roleOrTitle || '').toLowerCase().includes(q);
@@ -530,18 +534,18 @@ export default function ClaimsManagement({ onNavigateTab }: ClaimsManagementProp
     const q = batchEntitySearch.toLowerCase().trim();
 
     if (modalTargetGroup === 'student') {
-      return students.filter(s => {
+      return [...students].sort(compareStudentsByLastName).filter(s => {
         if (!s.isActive) return false;
         if (batchGradeFilter !== 'all' && s.grade !== batchGradeFilter) return false;
         if (q) {
-          const matchName = s.name?.toLowerCase().includes(q);
+          const matchName = s.name?.toLowerCase().includes(q) || formatStudentDisplayName(s).toLowerCase().includes(q);
           const matchNat = s.nationalId?.includes(q);
           if (!matchName && !matchNat) return false;
         }
         return true;
       }).map(s => ({
         id: s.id,
-        name: s.name,
+        name: formatStudentDisplayName(s),
         code: s.nationalId || '-',
         subtitle: s.grade || 'پایه نامشخص'
       }));
@@ -901,7 +905,9 @@ export default function ClaimsManagement({ onNavigateTab }: ClaimsManagementProp
     const targetLabel = activeGroup === 'student' ? 'طلاب' : activeGroup === 'teacher' ? 'اساتید' : 'کارکنان';
     const data = filteredClaims.map((c, idx) => ({
       'ردیف': idx + 1,
-      'نام و نام خانوادگی': c.studentName || c.targetName,
+      'نام و نام خانوادگی': activeGroup === 'student'
+        ? resolveStudentDisplayNameFromList(students, c.studentId || c.targetId, c.studentName || c.targetName)
+        : (c.studentName || c.targetName),
       'مشخصه / سمت / پایه': activeGroup === 'student' ? (c.grade || '-') : (c.roleOrTitle || '-'),
       'کد ملی / شناسه': c.nationalId || '-',
       'سرفصل بدهی': c.claimTitle,
@@ -1426,7 +1432,9 @@ export default function ClaimsManagement({ onNavigateTab }: ClaimsManagementProp
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <h3 className="text-xs font-black text-slate-900 truncate">
-                            {claim.studentName || claim.targetName}
+                            {activeGroup === 'student'
+                              ? resolveStudentDisplayNameFromList(students, claim.studentId || claim.targetId, claim.studentName || claim.targetName)
+                              : (claim.studentName || claim.targetName)}
                           </h3>
                           <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
                             {activeGroup === 'student' && claim.grade && <span>{claim.grade}</span>}
@@ -1605,7 +1613,9 @@ export default function ClaimsManagement({ onNavigateTab }: ClaimsManagementProp
 
                             <td className="py-3 px-4">
                               <div className="font-bold text-slate-900">
-                                {claim.studentName || claim.targetName}
+                                {activeGroup === 'student'
+                                  ? resolveStudentDisplayNameFromList(students, claim.studentId || claim.targetId, claim.studentName || claim.targetName)
+                                  : (claim.studentName || claim.targetName)}
                               </div>
                               <div className="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
                                 {activeGroup === 'student' && claim.grade && (
@@ -2223,7 +2233,11 @@ export default function ClaimsManagement({ onNavigateTab }: ClaimsManagementProp
                   </div>
                   <div>
                     <h3 className="text-sm font-black text-slate-900">ثبت تسویه یا واریز قسط دستی</h3>
-                    <p className="text-[11px] text-slate-500">{settlingClaim.studentName || settlingClaim.targetName}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {(settlingClaim.targetType || 'student') === 'student'
+                        ? resolveStudentDisplayNameFromList(students, settlingClaim.studentId || settlingClaim.targetId, settlingClaim.studentName || settlingClaim.targetName)
+                        : (settlingClaim.studentName || settlingClaim.targetName)}
+                    </p>
                   </div>
                 </div>
 
@@ -2356,7 +2370,9 @@ export default function ClaimsManagement({ onNavigateTab }: ClaimsManagementProp
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-black text-slate-900">
-                  ویرایش ردیف مطالبه ({editingClaim.studentName || editingClaim.targetName})
+                  ویرایش ردیف مطالبه ({(editingClaim.targetType || 'student') === 'student'
+                    ? resolveStudentDisplayNameFromList(students, editingClaim.studentId || editingClaim.targetId, editingClaim.studentName || editingClaim.targetName)
+                    : (editingClaim.studentName || editingClaim.targetName)})
                 </h3>
                 <button
                   onClick={() => setEditingClaim(null)}

@@ -20,7 +20,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { localDb } from '../../lib/localDb';
 import { emitSaveConfirmation } from '../../lib/saveFeedback';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../../lib/utils';
 
 interface DiscussionPartner {
   id: string;
@@ -286,8 +286,13 @@ export const StudentDiscussionPanel: React.FC = () => {
 
   const filteredCandidates = useMemo(() => {
     const q = candidateSearch.trim().toLowerCase();
-    if (!q) return candidates;
-    return candidates.filter((c) => c.name.toLowerCase().includes(q));
+    const list = !q
+      ? [...candidates]
+      : candidates.filter((c) => {
+          const formatted = formatStudentDisplayName(c.name, '');
+          return c.name.toLowerCase().includes(q) || formatted.toLowerCase().includes(q);
+        });
+    return list.sort((a, b) => compareStudentsByLastName(a, b));
   }, [candidates, candidateSearch]);
 
   const stats = useMemo(() => {
@@ -312,7 +317,7 @@ export const StudentDiscussionPanel: React.FC = () => {
               <div>
                 <h1 className="text-xl sm:text-2xl font-black tracking-tight">گروه‌های بحثی من</h1>
                 <p className="text-[11px] text-indigo-200/90 font-medium">
-                  {student?.name ? `${student.name}${student.grade ? ` (${student.grade})` : ''}` : 'پنل شخصی مباحثه طلاب'}
+                  {student?.name ? `${formatStudentDisplayName(student.name, student.name)}${student.grade ? ` (${student.grade})` : ''}` : 'پنل شخصی مباحثه طلاب'}
                 </p>
               </div>
             </div>
@@ -459,7 +464,7 @@ export const StudentDiscussionPanel: React.FC = () => {
                         key={p.id}
                         className="px-2.5 py-1 bg-indigo-50 text-indigo-900 border border-indigo-100 rounded-xl text-xs font-bold"
                       >
-                        {p.name}
+                        {formatStudentDisplayName(p.name, p.name)}
                       </span>
                     ))}
                     {cls.externalMembers.map((ext) => (
@@ -629,7 +634,7 @@ export const StudentDiscussionPanel: React.FC = () => {
                                   : 'bg-white text-slate-800 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40'
                               )}
                             >
-                              <span className="truncate">{cand.name}</span>
+                              <span className="truncate">{formatStudentDisplayName(cand.name, cand.name)}</span>
                               <span
                                 className={cn(
                                   'w-5 h-5 rounded-md border flex items-center justify-center shrink-0',
@@ -746,7 +751,7 @@ export const StudentDiscussionPanel: React.FC = () => {
                             {cls.discussionStatus === 'partners' ? (
                               <div className="text-emerald-700 font-bold">
                                 هم‌بحثی‌ها:{' '}
-                                {[...cls.partners.map((p) => p.name), ...cls.externalMembers].join('، ')}
+                                {[...cls.partners.map((p) => formatStudentDisplayName(p.name, p.name)), ...cls.externalMembers].join('، ')}
                               </div>
                             ) : (
                               <div className="text-slate-500 font-bold">بحث نمی‌کنم / هنوز مشخص نیست</div>

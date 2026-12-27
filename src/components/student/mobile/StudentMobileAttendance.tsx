@@ -9,7 +9,7 @@ import {
   CalendarRange,
   RotateCcw,
 } from 'lucide-react';
-import { cn, getProgramRoomsSummary } from '../../../lib/utils';
+import { cn, formatStudentDisplayName, getProgramRoomsSummary } from '../../../lib/utils';
 import { localDb } from '../../../lib/localDb';
 import { useAuth } from '../../../context/AuthContext';
 import { Program, AttendanceSessionLog, Student } from '../../../types';
@@ -323,7 +323,7 @@ export const StudentMobileAttendance: React.FC<StudentMobileAttendanceProps> = (
             />
           </div>
           <div className="text-left shrink-0">
-            <div className="text-xs font-black text-white">{studentObj?.name || currentUser?.name || 'طلبه گرامی'}</div>
+            <div className="text-xs font-black text-white">{formatStudentDisplayName(studentObj || currentUser?.name, 'طلبه گرامی')}</div>
             <div className="text-[10px] text-emerald-300 font-bold mt-0.5 tabular-nums">
               {metrics.present} حاضر · {metrics.absent} غیبت
             </div>

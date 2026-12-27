@@ -36,7 +36,7 @@ import { StudentLocker, LockerHistoryItem, Student } from '../types';
 import { localDb } from '../lib/localDb';
 import { useAuth } from '../context/AuthContext';
 import { getTodayShamsi } from '../lib/jalali';
-import { cn } from '../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../lib/utils';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileHorizontalTabs, MobileSearchFilterBar } from './admin/mobile/MobileModulePrimitives';
 
@@ -208,12 +208,13 @@ export default function LockersManagement({ onNavigateTab }: LockersManagementPr
         const term = occupiedSearchTerm.trim().toLowerCase();
         const numStr = String(l.lockerNumber);
         const nameStr = (l.studentName || '').toLowerCase();
+        const dispStr = l.studentName ? resolveStudentDisplayNameFromList(students, l.studentId, l.studentName).toLowerCase() : '';
         const gradeStr = (l.studentGrade || '').toLowerCase();
-        return numStr.includes(term) || nameStr.includes(term) || gradeStr.includes(term);
+        return numStr.includes(term) || nameStr.includes(term) || dispStr.includes(term) || gradeStr.includes(term);
       }
       return true;
     });
-  }, [lockers, occupiedSearchTerm, gradeFilter]);
+  }, [lockers, students, occupiedSearchTerm, gradeFilter]);
 
   // Filtered Inactive Lockers
   const filteredInactiveLockers = useMemo(() => {
@@ -227,26 +228,29 @@ export default function LockersManagement({ onNavigateTab }: LockersManagementPr
         const term = globalSearchTerm.trim().toLowerCase();
         const numStr = String(l.lockerNumber);
         const nameStr = (l.studentName || '').toLowerCase();
+        const dispStr = l.studentName ? resolveStudentDisplayNameFromList(students, l.studentId, l.studentName).toLowerCase() : '';
         const gradeStr = (l.studentGrade || '').toLowerCase();
         const reasonStr = (l.inactiveReason || '').toLowerCase();
-        return numStr.includes(term) || nameStr.includes(term) || gradeStr.includes(term) || reasonStr.includes(term);
+        return numStr.includes(term) || nameStr.includes(term) || dispStr.includes(term) || gradeStr.includes(term) || reasonStr.includes(term);
       }
       return true;
     });
-  }, [lockers, globalSearchTerm]);
+  }, [lockers, students, globalSearchTerm]);
 
   // Filter students for assignment modal
   const filteredStudentsForAssign = useMemo(() => {
+    const sorted = [...students].sort(compareStudentsByLastName);
     if (!studentSearchTerm.trim()) {
-      return students.slice(0, 15); // Show first 15 as suggestion
+      return sorted.slice(0, 15); // Show first 15 as suggestion
     }
     const term = studentSearchTerm.trim().toLowerCase();
-    return students.filter(s => {
+    return sorted.filter(s => {
       const name = (s.name || '').toLowerCase();
+      const disp = formatStudentDisplayName(s).toLowerCase();
       const code = (s.studentCode || '').toLowerCase();
       const nationalId = (s.nationalId || '').toLowerCase();
       const grade = (s.grade || '').toLowerCase();
-      return name.includes(term) || code.includes(term) || nationalId.includes(term) || grade.includes(term);
+      return name.includes(term) || disp.includes(term) || code.includes(term) || nationalId.includes(term) || grade.includes(term);
     }).slice(0, 30);
   }, [students, studentSearchTerm]);
 
@@ -302,7 +306,7 @@ export default function LockersManagement({ onNavigateTab }: LockersManagementPr
 
       setLockers(prev => prev.map(l => l.id === updatedLocker.id ? updatedLocker : l));
       setAssignModalLocker(null);
-      showToast(`کمد شماره ${updatedLocker.lockerNumber} با موفقیت به «${student.name}» واگذار گردید.`, 'success');
+      showToast(`کمد شماره ${updatedLocker.lockerNumber} با موفقیت به «${formatStudentDisplayName(student)}» واگذار گردید.`, 'success');
     } catch (err) {
       console.error('Error assigning locker:', err);
       showToast('خطا در ثبت واگذاری کمد', 'error');
@@ -566,7 +570,7 @@ export default function LockersManagement({ onNavigateTab }: LockersManagementPr
       'ردیف': idx + 1,
       'شماره کمد': l.lockerNumber,
       'وضعیت': 'پر (واگذار شده)',
-      'نام و نام خانوادگی طلبه': l.studentName || 'نامشخص',
+      'نام خانوادگی و نام طلبه': l.studentName ? resolveStudentDisplayNameFromList(students, l.studentId, l.studentName, 'نامشخص') : 'نامشخص',
       'پایه تحصیلی': l.studentGrade || '-',
       'تاریخ واگذاری': l.assignedAt || '-',
       'تعداد سوابق قبلی': l.history?.length || 0,
@@ -594,7 +598,7 @@ export default function LockersManagement({ onNavigateTab }: LockersManagementPr
         'ردیف': idx + 1,
         'شماره کمد': l.lockerNumber,
         'وضعیت': 'خالی و آماده واگذاری',
-        'آخرین امانت‌گیرنده': lastHolder ? lastHolder.studentName : 'بدون سابقه',
+        'آخرین امانت‌گیرنده': lastHolder ? resolveStudentDisplayNameFromList(students, lastHolder.studentId, lastHolder.studentName, 'نامشخص') : 'بدون سابقه',
         'پایه آخرین امانت‌گیرنده': lastHolder?.studentGrade || '-',
         'تاریخ آخرین عودت کلید': lastHolder?.releasedAt || '-'
       };
@@ -641,7 +645,7 @@ export default function LockersManagement({ onNavigateTab }: LockersManagementPr
         'ردیف': idx + 1,
         'شماره کمد': l.lockerNumber,
         'وضعیت کمد': statusFa,
-        'نام طلبه امانت‌گیرنده': l.status === 'occupied' ? (l.studentName || '-') : '-',
+        'نام طلبه امانت‌گیرنده': l.status === 'occupied' ? (l.studentName ? resolveStudentDisplayNameFromList(students, l.studentId, l.studentName, '-') : '-') : '-',
         'پایه طلبه': l.status === 'occupied' ? (l.studentGrade || '-') : '-',
         'تاریخ تحویل کلید': l.status === 'occupied' ? (l.assignedAt || '-') : '-',
         'علت در صورت غیرفعال': l.status === 'inactive' ? (l.inactiveReason || '-') : '-',
@@ -1327,11 +1331,11 @@ ON CONFLICT (locker_number) DO NOTHING;
                           <div className="my-2.5 bg-white p-2.5 rounded-xl border border-sky-100 shadow-2xs">
                             <div className="flex items-center gap-2">
                               <div className="w-8 h-8 rounded-full bg-sky-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
-                                {(locker.studentName || 'ط').charAt(0)}
+                                {(resolveStudentDisplayNameFromList(students, locker.studentId, locker.studentName, 'ط')).charAt(0)}
                               </div>
                               <div className="min-w-0 flex-1">
-                                <h4 className="text-xs font-extrabold text-slate-800 truncate" title={locker.studentName}>
-                                  {locker.studentName}
+                                <h4 className="text-xs font-extrabold text-slate-800 truncate" title={resolveStudentDisplayNameFromList(students, locker.studentId, locker.studentName)}>
+                                  {resolveStudentDisplayNameFromList(students, locker.studentId, locker.studentName)}
                                 </h4>
                                 {locker.assignedAt && (
                                   <p className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
@@ -1474,8 +1478,8 @@ ON CONFLICT (locker_number) DO NOTHING;
                         )}
                         {isOccupied && (
                           <div className="truncate">
-                            <span className="text-[11px] font-bold text-slate-800 block truncate" title={locker.studentName}>
-                              {locker.studentName}
+                            <span className="text-[11px] font-bold text-slate-800 block truncate" title={resolveStudentDisplayNameFromList(students, locker.studentId, locker.studentName)}>
+                              {resolveStudentDisplayNameFromList(students, locker.studentId, locker.studentName)}
                             </span>
                             <span className="text-[9px] text-sky-700 font-medium">
                               {locker.studentGrade || 'طلبه'}
@@ -1621,7 +1625,7 @@ ON CONFLICT (locker_number) DO NOTHING;
                     </h3>
                     <p className="text-xs text-slate-300 mt-0.5">
                       {assignModalLocker.status === 'occupied' 
-                        ? `امانت‌گیرنده فعلی: ${assignModalLocker.studentName} (برای تغییر، طلبه جدید را انتخاب کنید)`
+                        ? `امانت‌گیرنده فعلی: ${resolveStudentDisplayNameFromList(students, assignModalLocker.studentId, assignModalLocker.studentName)} (برای تغییر، طلبه جدید را انتخاب کنید)`
                         : 'با تایپ بخشی از نام طلبه، نتیجه فیلتر شده و با کلیک کمد واگذار می‌شود.'}
                     </p>
                   </div>
@@ -1711,12 +1715,12 @@ ON CONFLICT (locker_number) DO NOTHING;
                       >
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-black text-sm border border-indigo-100">
-                            {s.name.charAt(0)}
+                            {formatStudentDisplayName(s, 'ط').charAt(0)}
                           </div>
                           <div>
                             <div className="flex items-center gap-2">
                               <span className="font-extrabold text-sm text-slate-800 group-hover:text-indigo-950">
-                                {s.name}
+                                {formatStudentDisplayName(s)}
                               </span>
                               {s.grade && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
@@ -1819,7 +1823,7 @@ ON CONFLICT (locker_number) DO NOTHING;
                       historyModalLocker.status === 'inactive' && "bg-rose-500"
                     )}></span>
                     <span className="font-bold text-sm text-slate-800">
-                      {historyModalLocker.status === 'occupied' ? `در اختیار «${historyModalLocker.studentName}»` :
+                      {historyModalLocker.status === 'occupied' ? `در اختیار «${resolveStudentDisplayNameFromList(students, historyModalLocker.studentId, historyModalLocker.studentName)}»` :
                        historyModalLocker.status === 'empty' ? 'خالی و آماده تحویل' :
                        `غیرفعال (${historyModalLocker.inactiveReason || 'خراب'})`}
                     </span>
@@ -1863,7 +1867,7 @@ ON CONFLICT (locker_number) DO NOTHING;
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
                               <span className="font-extrabold text-sm text-slate-800">
-                                {idx + 1}. {item.studentName}
+                                {idx + 1}. {resolveStudentDisplayNameFromList(students, item.studentId, item.studentName)}
                               </span>
                               {item.studentGrade && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-700 border border-slate-200">
@@ -1976,7 +1980,7 @@ ON CONFLICT (locker_number) DO NOTHING;
 
                 {inactiveModalLocker.studentId && (
                   <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-xs text-rose-800">
-                    توجه: این کمد هم‌اکنون در دست طلبه «{inactiveModalLocker.studentName}» است. با غیرفعال کردن، اطلاعات او به بخش سوابق منتقل شده و کمد مسدود می‌شود.
+                    توجه: این کمد هم‌اکنون در دست طلبه «{resolveStudentDisplayNameFromList(students, inactiveModalLocker.studentId, inactiveModalLocker.studentName)}» است. با غیرفعال کردن، اطلاعات او به بخش سوابق منتقل شده و کمد مسدود می‌شود.
                   </div>
                 )}
               </div>
@@ -2189,7 +2193,7 @@ ON CONFLICT (locker_number) DO NOTHING;
                   تخلیه کمد شماره #{lockerToRelease.lockerNumber}
                 </h3>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  آیا از تخلیه کمد شماره <strong className="text-slate-900">#{lockerToRelease.lockerNumber}</strong> و تحویل کلید از طلبه <strong className="text-slate-900">«{lockerToRelease.studentName}»</strong> اطمینان دارید؟
+                  آیا از تخلیه کمد شماره <strong className="text-slate-900">#{lockerToRelease.lockerNumber}</strong> و تحویل کلید از طلبه <strong className="text-slate-900">«{resolveStudentDisplayNameFromList(students, lockerToRelease.studentId, lockerToRelease.studentName)}»</strong> اطمینان دارید؟
                 </p>
                 <div className="text-[11px] text-slate-400 bg-slate-50 p-2 rounded-xl mt-2">
                   اطلاعات واگذاری فعلی در بخش سوابق و تاریخچه کمد ذخیره شده و وضعیت کمد به «خالی» تغییر خواهد یافت.

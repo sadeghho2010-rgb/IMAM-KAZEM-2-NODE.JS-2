@@ -22,7 +22,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { localDb } from '../../lib/localDb';
 import { useAuth } from '../../context/AuthContext';
 import { getTodayShamsi } from '../../lib/jalali';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
 import { Student, EducationFinancialReport, EducationFinancialItem } from '../../types';
 import { ShamsiDatePicker } from '../ShamsiDatePicker';
 import { useIsAdminMobile } from '../admin/mobile/AdminMobileContext';
@@ -114,16 +114,20 @@ export default function EducationFinancialReportSettings({ onNavigateTab }: Educ
 
   // Filtered Students
   const filteredStudents = useMemo(() => {
-    return students.filter(s => {
-      const matchSearch = 
-        !searchQuery ||
-        s.name.includes(searchQuery) ||
-        (s.nationalId && s.nationalId.includes(searchQuery)) ||
-        (s.grade && s.grade.includes(searchQuery));
-      
-      const matchGrade = gradeFilter === 'all' || s.grade === gradeFilter;
-      return matchSearch && matchGrade;
-    });
+    const q = searchQuery.trim().toLowerCase();
+    return [...students]
+      .filter(s => {
+        const matchSearch = 
+          !q ||
+          s.name.toLowerCase().includes(q) ||
+          formatStudentDisplayName(s).toLowerCase().includes(q) ||
+          (s.nationalId && s.nationalId.includes(q)) ||
+          (s.grade && s.grade.includes(q));
+        
+        const matchGrade = gradeFilter === 'all' || s.grade === gradeFilter;
+        return matchSearch && matchGrade;
+      })
+      .sort(compareStudentsByLastName);
   }, [students, searchQuery, gradeFilter]);
 
   // Handle item change
@@ -175,7 +179,7 @@ export default function EducationFinancialReportSettings({ onNavigateTab }: Educ
     // Check that reasons are entered
     const missingReason = adjustedItems.find(it => !it.reason || it.reason.trim() === '');
     if (missingReason) {
-      alert(`لطفاً علت افزایش یا کاهش را برای «${missingReason.studentName}» بنویسید.`);
+      alert(`لطفاً علت افزایش یا کاهش را برای «${resolveStudentDisplayNameFromList(students, missingReason.studentId, missingReason.studentName)}» بنویسید.`);
       return;
     }
 
@@ -562,7 +566,7 @@ export default function EducationFinancialReportSettings({ onNavigateTab }: Educ
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="text-[11px] font-mono text-slate-400 font-bold">{idx + 1}.</span>
-                            <span className="text-xs font-black text-slate-900 truncate">{st.name}</span>
+                            <span className="text-xs font-black text-slate-900 truncate">{formatStudentDisplayName(st)}</span>
                           </div>
                           <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-1">
                             <span>{st.grade || '---'}</span>
@@ -706,7 +710,7 @@ export default function EducationFinancialReportSettings({ onNavigateTab }: Educ
                         >
                           <td className="py-3 px-3 font-mono text-slate-400">{idx + 1}</td>
                           <td className="py-3 px-3">
-                            <span className="font-black text-slate-900 block">{st.name}</span>
+                            <span className="font-black text-slate-900 block">{formatStudentDisplayName(st)}</span>
                             <span className="text-[10px] text-slate-400 font-mono">
                               کد ملی: {st.nationalId || '---'}
                             </span>
@@ -966,7 +970,7 @@ export default function EducationFinancialReportSettings({ onNavigateTab }: Educ
                       <div key={idx} className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <div>
-                            <span className="font-black text-slate-900">{it.studentName}</span>
+                            <span className="font-black text-slate-900">{resolveStudentDisplayNameFromList(students, it.studentId, it.studentName)}</span>
                             <span className="text-[11px] text-slate-500 mr-2">({it.grade})</span>
                           </div>
                           <span className={cn(
@@ -1000,7 +1004,7 @@ export default function EducationFinancialReportSettings({ onNavigateTab }: Educ
                       <tbody className="divide-y divide-slate-100">
                         {selectedReportDetail.items?.map((it, idx) => (
                           <tr key={idx} className="hover:bg-slate-50/70">
-                            <td className="py-2.5 px-3 font-bold text-slate-800">{it.studentName}</td>
+                            <td className="py-2.5 px-3 font-bold text-slate-800">{resolveStudentDisplayNameFromList(students, it.studentId, it.studentName)}</td>
                             <td className="py-2.5 px-3 text-slate-600">{it.grade}</td>
                             <td className="py-2.5 px-3">
                               <span className={cn(

@@ -50,7 +50,7 @@ import {
   isDateOfficialHoliday,
   buildStudentCanonicalMatcher
 } from '../../../lib/attendanceRules';
-import { cn } from '../../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../../lib/utils';
 import { useIsAdminMobile } from '../../admin/mobile/AdminMobileContext';
 import { MobileHorizontalTabs, MobileSearchFilterBar } from '../../admin/mobile/MobileModulePrimitives';
 
@@ -317,7 +317,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
       }
       if (searchQuery.trim()) {
         const query = searchQuery.trim().toLowerCase();
-        const matchName = (st.name || '').toLowerCase().includes(query);
+        const matchName = (st.name || '').toLowerCase().includes(query) || formatStudentDisplayName(st).toLowerCase().includes(query);
         const matchCode =
           (st.nationalId || '').includes(query) ||
           (st.managementCenterCode || '').includes(query) ||
@@ -325,7 +325,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
         if (!matchName && !matchCode) return false;
       }
       return true;
-    });
+    }).sort(compareStudentsByLastName);
   }, [students, gradeFilter, searchQuery]);
 
   // Complete Counseling Evaluations Map & Summary in Selected Date Range [normStart, normEnd]
@@ -519,10 +519,11 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
         const matchedDigit = entryGradeNorm === targetGradeNorm || digits.some(d => targetGradeNorm.includes(d) && entryGradeNorm.includes(d));
         if (!matchedDigit) return;
       }
-      if (q && !(entry.studentName || '').toLowerCase().includes(q)) return;
+      if (q && !(entry.studentName || '').toLowerCase().includes(q) && !resolveStudentDisplayNameFromList(students, entry.studentId, entry.studentName).toLowerCase().includes(q)) return;
       rows.push(entry);
     });
 
+    rows.sort((a, b) => compareStudentsByLastName({ name: a.studentName }, { name: b.studentName }));
     const visibleRows = counselingOnlyEvaluated ? rows.filter(r => r.sessionsCount > 0) : rows;
 
     const totals = rows.reduce(
@@ -784,7 +785,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                     <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                          <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                           <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
                             <span>{st.grade || 'نامشخص'}</span>
                             <span aria-hidden="true">·</span>
@@ -855,7 +856,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                       return (
                         <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                          <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                          <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                           <td className="p-3 text-slate-600">{st.grade || 'نامشخص'}</td>
                           <td className="p-3 text-slate-500 font-mono">{st.nationalId || '-'}</td>
                           <td className="p-3 text-slate-600">
@@ -994,7 +995,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                         <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs space-y-2">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
-                              <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                              <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                               <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
                                 <span>{st.grade || '-'}</span>
                                 <span aria-hidden="true">·</span>
@@ -1071,7 +1072,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                           return (
                             <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                               <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                              <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                              <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                               <td className="p-3 text-slate-500 font-mono">{st.nationalId || '-'}</td>
                               <td className="p-3 text-slate-600">{st.grade || '-'}</td>
                               <td className="p-3">
@@ -1207,7 +1208,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                 <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                       <span className="text-[11px] text-slate-500">{st.grade || '-'}</span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1368,7 +1369,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                       <React.Fragment key={st.id}>
                         <tr className="hover:bg-slate-50/80 transition-colors">
                           <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                          <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                          <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                           <td className="p-3 text-slate-600">{st.grade || '-'}</td>
                           <td className="p-3 text-center font-bold text-emerald-600 font-mono">{presentCount}</td>
                           <td className="p-3 text-center font-bold text-rose-600 font-mono">
@@ -1485,7 +1486,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                 <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                       <span className="text-[11px] text-slate-500">{st.grade || '-'}</span>
                     </div>
                     <span className="text-xs font-black font-mono tabular-nums text-rose-600 shrink-0">
@@ -1556,7 +1557,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                     return (
                       <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                        <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                        <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                         <td className="p-3 text-slate-600">{st.grade || '-'}</td>
                         <td className="p-3 text-center font-mono font-bold text-slate-800">{lunchCount}</td>
                         <td className="p-3 text-center font-mono font-bold text-slate-800">{dinnerCount}</td>
@@ -1667,7 +1668,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <h5 className="text-xs font-black text-slate-900 truncate">
-                          {toPersianDigits(idx + 1)}. {row.studentName}
+                          {toPersianDigits(idx + 1)}. {resolveStudentDisplayNameFromList(students, row.studentId, row.studentName)}
                         </h5>
                         <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
                           <span>{row.grade || '-'}</span>
@@ -1880,7 +1881,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                               }}
                             >
                               <td className="p-3 text-slate-400 font-mono">{toPersianDigits(idx + 1)}</td>
-                              <td className="p-3 font-bold text-slate-900">{row.studentName}</td>
+                              <td className="p-3 font-bold text-slate-900">{resolveStudentDisplayNameFromList(students, row.studentId, row.studentName)}</td>
                               <td className="p-3 text-slate-600">{row.grade || '-'}</td>
                               <td className="p-3 text-center font-mono font-bold">
                                 <span className={cn(
@@ -1947,7 +1948,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                                   <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
                                     <div className="px-3.5 py-2.5 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between">
                                       <span className="text-[11px] font-black text-emerald-900">
-                                        ریز ارزیابی‌های ثبت‌شده برای «{row.studentName}» ({toPersianDigits(row.sessions.length)} جلسه در بازه انتخابی)
+                                        ریز ارزیابی‌های ثبت‌شده برای «{resolveStudentDisplayNameFromList(students, row.studentId, row.studentName)}» ({toPersianDigits(row.sessions.length)} جلسه در بازه انتخابی)
                                       </span>
                                       <span className="text-[10px] font-mono text-emerald-700">
                                         {toPersianDigits(normStart || '—')} الی {toPersianDigits(normEnd || '—')}
@@ -2018,7 +2019,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                 <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                       <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                         {st.grade || '-'} · {studentClaims.length > 0 ? studentClaims.map(c => c.claimTitle).join('، ') : 'فاقد بدهی'}
                       </p>
@@ -2077,7 +2078,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                     return (
                       <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                        <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                        <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                         <td className="p-3 text-slate-600">{st.grade || '-'}</td>
                         <td className="p-3">
                           {studentClaims.length > 0 ? (
@@ -2136,7 +2137,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
               return (
                 <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                    <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                     <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                       <span>{st.grade || '-'}</span>
                       <span aria-hidden="true">·</span>
@@ -2185,7 +2186,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                     return (
                       <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                        <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                        <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                         <td className="p-3 text-slate-600">{st.grade || '-'}</td>
                         <td className="p-3 text-center">
                           {isMember ? (
@@ -2223,7 +2224,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                 <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                      <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                       <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                         {st.grade || '-'} · {studentLoans.length > 0 ? studentLoans.map((l: any) => l.title || 'وام صندوق').join('، ') : 'فاقد وام فعال'}
                       </p>
@@ -2276,7 +2277,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                     return (
                       <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                        <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                        <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                         <td className="p-3 text-slate-600">{st.grade || '-'}</td>
                         <td className="p-3">
                           {studentLoans.length > 0 ? (
@@ -2322,7 +2323,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
               return (
                 <div key={st.id} className="bg-white rounded-[20px] border border-slate-200 p-3.5 shadow-2xs space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {st.name}</h5>
+                    <h5 className="text-xs font-black text-slate-900 truncate">{idx + 1}. {formatStudentDisplayName(st)}</h5>
                     <span className="text-[11px] text-slate-500 shrink-0">{st.grade || '-'}</span>
                   </div>
 
@@ -2409,7 +2410,7 @@ export const ActivityInfoTabbedView: React.FC<ActivityInfoTabbedViewProps> = ({
                     return (
                       <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3 text-slate-400 font-mono">{idx + 1}</td>
-                        <td className="p-3 font-bold text-slate-900">{st.name}</td>
+                        <td className="p-3 font-bold text-slate-900">{formatStudentDisplayName(st)}</td>
                         <td className="p-3 text-slate-600">{st.grade || '-'}</td>
                         <td className="p-3">
                           <input

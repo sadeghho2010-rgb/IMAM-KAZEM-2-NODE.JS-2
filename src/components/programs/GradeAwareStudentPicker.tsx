@@ -10,7 +10,7 @@ import {
   X
 } from 'lucide-react';
 import { Student } from '../../types';
-import { cn } from '../../lib/utils';
+import { cn, formatStudentDisplayName, compareStudentsByLastName } from '../../lib/utils';
 
 export const STANDARD_GRADES = ['پایه 7', 'پایه 8', 'پایه 9', 'پایه 10', 'پایه 11'] as const;
 
@@ -83,7 +83,7 @@ export const GradeAwareStudentPicker: React.FC<GradeAwareStudentPickerProps> = (
 
   const sortedStudents = useMemo(() => {
     return [...students].sort((a, b) =>
-      String(a.name || '').localeCompare(String(b.name || ''), 'fa')
+      compareStudentsByLastName(a, b)
     );
   }, [students]);
 
@@ -163,6 +163,7 @@ export const GradeAwareStudentPicker: React.FC<GradeAwareStudentPickerProps> = (
     return list.filter(
       s =>
         (s.name || '').toLowerCase().includes(term) ||
+        formatStudentDisplayName(s).toLowerCase().includes(term) ||
         (s.nationalId || '').toLowerCase().includes(term) ||
         (s.studentCode || '').toLowerCase().includes(term) ||
         (s.grade || '').toLowerCase().includes(term)
@@ -376,7 +377,7 @@ export const GradeAwareStudentPicker: React.FC<GradeAwareStudentPickerProps> = (
                         onChange={() => toggleStudent(student.id)}
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-black leading-tight truncate">{student.name}</p>
+                        <p className="text-xs font-black leading-tight truncate">{formatStudentDisplayName(student, student.name)}</p>
                         <div className="flex items-center gap-1.5 mt-0.5">
                           <span
                             className={cn(
@@ -453,7 +454,7 @@ export const GradeAwareStudentPicker: React.FC<GradeAwareStudentPickerProps> = (
                 key={st.id}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[11px] font-bold text-amber-950 shadow-2xs"
               >
-                <span>{st.name}</span>
+                <span>{formatStudentDisplayName(st, st.name)}</span>
                 <span className="text-[10px] text-amber-700">({normalizeGradeKey(st.grade)})</span>
                 <button
                   type="button"

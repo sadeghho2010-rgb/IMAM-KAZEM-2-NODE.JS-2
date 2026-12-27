@@ -22,7 +22,7 @@ import {
   HelpCircle,
   X
 } from 'lucide-react';
-import { cn, normalizeDigits } from '../../lib/utils';
+import { cn, compareStudentsByLastName, formatStudentDisplayName, normalizeDigits } from '../../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import AccountSecurityPinModal from '../auth/AccountSecurityPinModal';
 
@@ -64,6 +64,10 @@ function isStudentAccount(user: AppUser): boolean {
     return true;
   }
   return Number(user.level) === 3;
+}
+
+function formatUserDisplayName(user: AppUser): string {
+  return isStudentAccount(user) ? formatStudentDisplayName(user.name) : user.name;
 }
 
 export default function UserCredentialsSettings() {
@@ -158,13 +162,15 @@ export default function UserCredentialsSettings() {
 
   // List of students who DO NOT have user account
   const studentsWithoutAccount = students.filter(s => !getStudentUser(s.id));
-  const filteredStudentsWithoutAccount = studentsWithoutAccount.filter(s => {
-    const term = normalizeSearchText(withoutAccountSearch);
-    if (!term) return true;
-    return [s.name, s.nationalId, s.phoneNumber, s.grade, s.studentCode].some(field =>
-      normalizeSearchText(field).includes(term)
-    );
-  });
+  const filteredStudentsWithoutAccount = studentsWithoutAccount
+    .filter(s => {
+      const term = normalizeSearchText(withoutAccountSearch);
+      if (!term) return true;
+      return [s.name, formatStudentDisplayName(s), s.nationalId, s.phoneNumber, s.grade, s.studentCode].some(field =>
+        normalizeSearchText(field).includes(term)
+      );
+    })
+    .sort(compareStudentsByLastName);
 
   // Quick Account Creation logic
   const handleQuickCreateAccount = async (student: Student) => {
@@ -178,11 +184,11 @@ export default function UserCredentialsSettings() {
     const passwordProposal = (student.phoneNumber || '').trim();
 
     if (!usernameProposal) {
-      alert(`جهت ساخت سریع کاربری برای «${student.name}»، ابتدا باید کد ملی او در پرونده ثبت شده باشد.`);
+      alert(`جهت ساخت سریع کاربری برای «${formatStudentDisplayName(student)}»، ابتدا باید کد ملی او در پرونده ثبت شده باشد.`);
       return;
     }
     if (!passwordProposal) {
-      alert(`جهت ساخت سریع کاربری برای «${student.name}»، ابتدا باید شماره تماس او در پرونده ثبت شده باشد.`);
+      alert(`جهت ساخت سریع کاربری برای «${formatStudentDisplayName(student)}»، ابتدا باید شماره تماس او در پرونده ثبت شده باشد.`);
       return;
     }
 
@@ -193,7 +199,7 @@ export default function UserCredentialsSettings() {
       return;
     }
 
-    const confirmMessage = `آیا مایلید کاربری برای «${student.name}» با اطلاعات زیر ایجاد شود؟\n\nنام کاربری: ${usernameProposal} (کد ملی)\nرمز عبور: ${passwordProposal} (شماره تماس)`;
+    const confirmMessage = `آیا مایلید کاربری برای «${formatStudentDisplayName(student)}» با اطلاعات زیر ایجاد شود؟\n\nنام کاربری: ${usernameProposal} (کد ملی)\nرمز عبور: ${passwordProposal} (شماره تماس)`;
     
     if (window.confirm(confirmMessage)) {
       const result = await addUser({
@@ -215,7 +221,7 @@ export default function UserCredentialsSettings() {
       });
 
       if (result.success) {
-        alert(`حساب کاربری با موفقیت برای «${student.name}» ایجاد شد.`);
+        alert(`حساب کاربری با موفقیت برای «${formatStudentDisplayName(student)}» ایجاد شد.`);
       } else {
         alert(`خطا در ایجاد حساب کاربری: ${result.error || 'ناشناخته'}`);
       }
@@ -347,7 +353,7 @@ export default function UserCredentialsSettings() {
       return;
     }
 
-    if (window.confirm(`آیا از حذف دسترسی ورود کاربر «${user.name}» اطمینان دارید؟`)) {
+    if (window.confirm(`آیا از حذف دسترسی ورود کاربر «${formatUserDisplayName(user)}» اطمینان دارید؟`)) {
       const res = await deleteUser(user.id);
       if (res && res.success === false) {
         alert(res.error || 'خطا در حذف حساب کاربری از سرور.');
@@ -368,9 +374,16 @@ export default function UserCredentialsSettings() {
     if (userTypeFilter === 'students' && !isStudentAccount(u)) return false;
     const term = normalizeSearchText(searchTerm);
     if (term) {
-      return [u.name, u.fullName, u.username, u.roleTitle, u.nationalId, u.phone, u.gradeLabel].some(field =>
-        normalizeSearchText(field).includes(term)
-      );
+      return [
+        u.name,
+        isStudentAccount(u) ? formatStudentDisplayName(u.name) : '',
+        u.fullName,
+        u.username,
+        u.roleTitle,
+        u.nationalId,
+        u.phone,
+        u.gradeLabel
+      ].some(field => normalizeSearchText(field).includes(term));
     }
     return true;
   });
@@ -565,10 +578,10 @@ export default function UserCredentialsSettings() {
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-2.5">
                               <div className={cn("w-8 h-8 rounded-xl font-bold text-white flex items-center justify-center shadow-xs", user.avatarBg || 'bg-slate-600')}>
-                                {user.name[0]}
+                                {formatUserDisplayName(user)[0]}
                               </div>
                               <div className="flex flex-col">
-                                <span className="font-bold text-slate-950">{user.name}</span>
+                                <span className="font-bold text-slate-950">{formatUserDisplayName(user)}</span>
                                 {user.linkedStudentId && (
                                   <span className="text-[10px] text-emerald-600 font-medium">متصل به پرونده طلبه</span>
                                 )}
@@ -706,7 +719,7 @@ export default function UserCredentialsSettings() {
                     >
                       <div className="flex items-center justify-between">
                         <div>
-                          <h3 className="text-xs font-black text-slate-900">{student.name}</h3>
+                          <h3 className="text-xs font-black text-slate-900">{formatStudentDisplayName(student)}</h3>
                           <p className="text-[10px] text-slate-500 mt-0.5">پایه: {student.grade || 'نامشخص'}</p>
                         </div>
                         
@@ -775,7 +788,7 @@ export default function UserCredentialsSettings() {
                   </div>
                   <div>
                     <h3 className="text-sm font-black text-slate-900">
-                      {editingUser ? `ویرایش اعتبارنامه ورود: ${editingUser.name}` : 'ایجاد حساب کاربری جدید'}
+                      {editingUser ? `ویرایش اعتبارنامه ورود: ${formatUserDisplayName(editingUser)}` : 'ایجاد حساب کاربری جدید'}
                     </h3>
                     <p className="text-[11px] text-slate-500 font-medium">
                       تعیین نام کاربری و کلمه عبور جهت ورود کاربران به سامانه
@@ -951,9 +964,9 @@ export default function UserCredentialsSettings() {
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none"
                   >
                     <option value="">عدم اتصال به پرونده طلبه</option>
-                    {students.map(s => (
+                    {[...students].sort(compareStudentsByLastName).map(s => (
                       <option key={s.id} value={s.id}>
-                        {s.name} ({s.grade || 'بدون پایه'})
+                        {formatStudentDisplayName(s)} ({s.grade || 'بدون پایه'})
                       </option>
                     ))}
                   </select>

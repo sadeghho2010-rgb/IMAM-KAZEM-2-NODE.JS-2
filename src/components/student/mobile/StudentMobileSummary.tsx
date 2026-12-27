@@ -7,7 +7,7 @@ import {
   GraduationCap,
   ChevronLeft,
 } from 'lucide-react';
-import { cn } from '../../../lib/utils';
+import { cn, formatStudentDisplayName } from '../../../lib/utils';
 import { localDb } from '../../../lib/localDb';
 import { useAuth } from '../../../context/AuthContext';
 import {
@@ -171,7 +171,7 @@ export const StudentMobileSummary: React.FC<StudentMobileSummaryProps> = ({
             <div className="min-w-0">
               <h2 className="text-sm font-black text-white truncate">کارنامه و پرونده علمی</h2>
               <p className="text-[10.5px] text-indigo-200/85 font-medium truncate">
-                {studentObj?.name || currentUser?.name || 'طلبه گرامی'} · {studentGrade}
+                {formatStudentDisplayName(studentObj || currentUser?.name, 'طلبه گرامی')} · {studentGrade}
               </p>
             </div>
           </div>

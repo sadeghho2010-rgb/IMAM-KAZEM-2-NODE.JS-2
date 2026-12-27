@@ -29,7 +29,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useMentor } from '../../context/MentorContext';
 import { ShamsiDatePicker } from '../ShamsiDatePicker';
 import { exportElementToPdf } from '../../lib/pdfExport';
-import { cn } from '../../lib/utils';
+import { cn, compareStudentsByLastName, formatStudentDisplayName } from '../../lib/utils';
 import { useIsAdminMobile } from '../admin/mobile/AdminMobileContext';
 import { MobileSectionHeader, MobileSearchFilterBar } from '../admin/mobile/MobileModulePrimitives';
 import {
@@ -184,7 +184,7 @@ export default function StudentWarningsManagement() {
   // Mentor/Role scoped active students
   const scopedStudents = useMemo(() => {
     const filtered = filterStudents(students);
-    return [...filtered].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fa'));
+    return [...filtered].sort(compareStudentsByLastName);
   }, [students, filterStudents]);
 
   const getHolidayForDate = (dateStr: string, grade?: string) => {
@@ -421,7 +421,9 @@ export default function StudentWarningsManagement() {
       .filter(row => {
         if (gradeFilter !== 'all' && row.student.grade !== gradeFilter) return false;
         if (q) {
-          const matchName = row.student.name?.toLowerCase().includes(q);
+          const matchName =
+            row.student.name?.toLowerCase().includes(q) ||
+            formatStudentDisplayName(row.student).toLowerCase().includes(q);
           const matchNat = row.student.nationalId?.includes(q);
           const matchCode = row.student.studentCode?.toLowerCase().includes(q);
           if (!matchName && !matchNat && !matchCode) return false;
@@ -432,7 +434,7 @@ export default function StudentWarningsManagement() {
         if (warningTypeFilter === 'both') return row.attendanceWarnings.length > 0 && row.studyWarnings.length > 0;
         return true;
       })
-      .sort((a, b) => b.totalWarningsCount - a.totalWarningsCount || String(a.student.name).localeCompare(String(b.student.name), 'fa'));
+      .sort((a, b) => b.totalWarningsCount - a.totalWarningsCount || compareStudentsByLastName(a.student, b.student));
   }, [summaryRows, gradeFilter, searchQuery, warningTypeFilter]);
 
   const kpis = useMemo(() => {
@@ -474,7 +476,7 @@ export default function StudentWarningsManagement() {
     if (tpl === 'commitment') {
       setFormTitle('فرم اخطار آموزشی و تعهدنامه کتبی طلبه');
       setBodyText(
-        `طلبه محترم جناب آقای ${st.name} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
+        `طلبه محترم جناب آقای ${formatStudentDisplayName(st)} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
         `با سلام و تحیت؛\n\n` +
         `بر اساس سوابق ثبت‌شده در سامانه آموزش مدرسه ${rangeLabel}، تا کنون ${summaryPhrase} (مجموعاً ${row.totalWarningsCount} اخطار آموزشی) برای حضرتعالی به ثبت رسیده است.\n\n` +
         `لذا مقتضی است ضمن رعایت دقیق مقررات حضور مستمر در کلاس‌های درس و تکمیل منظم ساعات مطالعه و مباحثه موظفی، تعهد کتبی خود را مبنی بر جبران و عدم تکرار موارد فوق در ذیل این برگه مرقوم و امضا فرمایید.`
@@ -487,7 +489,7 @@ export default function StudentWarningsManagement() {
     } else if (tpl === 'council_notice') {
       setFormTitle('ابلاغیه طرح و رسیدگی وضعیت آموزشی در شورای آموزش');
       setBodyText(
-        `طلبه محترم جناب آقای ${st.name} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
+        `طلبه محترم جناب آقای ${formatStudentDisplayName(st)} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
         `با سلام و احترام؛\n\n` +
         `نظر به ثبت ${summaryPhrase} ${rangeLabel} در پرونده آموزشی شما، به اطلاع می‌رساند وضعیت حضور و غیاب و پیشرفت تحصیلی حضرتعالی جهت بررسی و اتخاذ تصمیم مقتضی در جلسه آتی شورای آموزش مدرسه مطرح و رسیدگی خواهد شد.\n\n` +
         `خواهشمند است پیش از تشکیل جلسه شورا، در صورت داشتن هرگونه مستندات یا توضیحات ضروری، مراتب را کتباً به دفتر آموزش ارائه نمایید.`
@@ -500,7 +502,7 @@ export default function StudentWarningsManagement() {
     } else if (tpl === 'explanation_request') {
       setFormTitle('برگه مطالبه توضیحات و ارائه عذر موجه به مسئول آموزش');
       setBodyText(
-        `طلبه گرامی جناب آقای ${st.name} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
+        `طلبه گرامی جناب آقای ${formatStudentDisplayName(st)} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
         `با سلام؛\n\n` +
         `پیرو بررسی وضعیت انضباطی و تحصیلی شما ${rangeLabel}، تعداد ${summaryPhrase} در سامانه ثبت گردیده است.\n\n` +
         `چنانچه درباره غیبت‌ها یا کسری ساعات مطالعه ثبت‌شده دارای عذر موجه، گواهی یا توضیح خاصی می‌باشید، لطفاً موارد را به صورت شفاف در کادر زیر درج نموده و جهت بررسی به مسئول محترم آموزش تحویل فرمایید.`
@@ -513,7 +515,7 @@ export default function StudentWarningsManagement() {
     } else {
       setFormTitle('اخطاریه رسمی آموزشی و انضباطی');
       setBodyText(
-        `طلبه محترم جناب آقای ${st.name} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
+        `طلبه محترم جناب آقای ${formatStudentDisplayName(st)} (${st.grade || 'پایه تحصیلی'}${st.nationalId ? ` - کد ملی: ${st.nationalId}` : ''})\n` +
         `با سلام؛\n\n` +
         `بدین‌وسیله به اطلاع می‌رساند مطابق گزارش سامانه پایش آموزشی ${rangeLabel}، ${summaryPhrase} برای شما ثبت شده است.\n` +
         `این برگه به عنوان اخطار رسمی در پرونده آموزشی حضرتعالی درج می‌گردد و انتظار می‌رود در اسرع وقت نسبت به اصلاح روند حضور و مطالعه اقدام فرمایید.`
@@ -552,7 +554,7 @@ export default function StudentWarningsManagement() {
     if (!printSheetRef.current || !formTargetRow) return;
     setIsExportingPdf(true);
     try {
-      const cleanName = String(formTargetRow.student.name || 'student').replace(/\s+/g, '_');
+      const cleanName = formatStudentDisplayName(formTargetRow.student, 'student').replace(/\s+/g, '_');
       await exportElementToPdf({
         element: printSheetRef.current,
         filename: `فرم_اخطار_${cleanName}_${letterDate.replace(/\//g, '-')}.pdf`,
@@ -578,7 +580,7 @@ export default function StudentWarningsManagement() {
         id: `wf_notice_letter_${formTargetRow.student.id}_${Date.now()}`,
         type: 'report_notice',
         category: 'general',
-        title: `${formTitle}: ${formTargetRow.student.name}`,
+        title: `${formTitle}: ${formatStudentDisplayName(formTargetRow.student)}`,
         description: bodyText.slice(0, 350),
         status: 'approved',
         grade: formTargetRow.student.grade || 'عمومی',
@@ -610,7 +612,7 @@ export default function StudentWarningsManagement() {
       setWorkflowItems(refreshed || []);
       window.dispatchEvent(new CustomEvent('workflow_items_updated'));
       window.dispatchEvent(new CustomEvent('app_data_change', { detail: { collection: 'workflow_items', id: wfNotice.id } }));
-      showToast(`سابقه «${formTitle}» برای ${formTargetRow.student.name} در سیستم ثبت گردید.`);
+      showToast(`سابقه «${formTitle}» برای ${formatStudentDisplayName(formTargetRow.student)} در سیستم ثبت گردید.`);
     } catch (err) {
       console.error('[STORAGE_FAILURE] Error saving formal notice letter log:', err);
       showToast('خطا در ذخیره سابقه فرم در پایگاه داده.');
@@ -623,7 +625,7 @@ export default function StudentWarningsManagement() {
     try {
       const rows = filteredRows.map((row, idx) => ({
         'ردیف': idx + 1,
-        'نام و نام خانوادگی طلبه': row.student.name,
+        'نام و نام خانوادگی طلبه': formatStudentDisplayName(row.student),
         'کد ملی': row.student.nationalId || '',
         'پایه تحصیلی': row.student.grade || '',
         'تعداد اخطار حضور و غیاب': row.attendanceWarnings.length,
@@ -841,7 +843,7 @@ export default function StudentWarningsManagement() {
                 <div key={row.student.id} className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="text-sm font-black text-slate-900 truncate">{row.student.name}</h3>
+                      <h3 className="text-sm font-black text-slate-900 truncate">{formatStudentDisplayName(row.student)}</h3>
                       <div className="flex items-center gap-1.5 flex-wrap mt-1 text-[11px] font-bold text-slate-500">
                         <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">{row.student.grade || 'بدون پایه'}</span>
                         {row.student.nationalId && <span className="font-mono text-slate-400">{row.student.nationalId}</span>}
@@ -1106,7 +1108,7 @@ export default function StudentWarningsManagement() {
                       <tr key={row.student.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3 font-mono text-slate-400 font-bold">{idx + 1}</td>
                         <td className="p-3">
-                          <div className="font-black text-slate-900">{row.student.name}</div>
+                          <div className="font-black text-slate-900">{formatStudentDisplayName(row.student)}</div>
                           {row.student.nationalId && (
                             <div className="text-[10.5px] text-slate-400 font-mono mt-0.5">کد ملی: {row.student.nationalId}</div>
                           )}
@@ -1194,7 +1196,7 @@ export default function StudentWarningsManagement() {
                     <User size={20} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-black text-slate-900">ریز اخطارهای ثبت‌شده: {detailRow.student.name}</h3>
+                    <h3 className="text-sm font-black text-slate-900">ریز اخطارهای ثبت‌شده: {formatStudentDisplayName(detailRow.student)}</h3>
                     <p className="text-[11px] text-slate-500 font-bold mt-0.5">
                       {detailRow.student.grade || 'پایه نامشخص'} • حضور و غیاب: {detailRow.attendanceWarnings.length} مورد • مطالعه: {detailRow.studyWarnings.length} مورد
                     </p>
@@ -1353,7 +1355,7 @@ export default function StudentWarningsManagement() {
                   </div>
                   <div>
                     <h3 className="text-sm font-black text-slate-900">
-                      صدور و چاپ فرم قابل ویرایش — {formTargetRow.student.name}
+                      صدور و چاپ فرم قابل ویرایش — {formatStudentDisplayName(formTargetRow.student)}
                     </h3>
                     <p className="text-[11px] text-slate-500 font-bold">
                       انتخاب الگو، ویرایش کامل متن و چاپ مستقیم یا خروجی PDF
@@ -1583,7 +1585,7 @@ export default function StudentWarningsManagement() {
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs">
                         <div>
                           <span className="text-slate-500 font-bold">نام طلبه: </span>
-                          <span className="font-black text-slate-950">{formTargetRow.student.name}</span>
+                          <span className="font-black text-slate-950">{formatStudentDisplayName(formTargetRow.student)}</span>
                         </div>
                         <div>
                           <span className="text-slate-500 font-bold">پایه: </span>
