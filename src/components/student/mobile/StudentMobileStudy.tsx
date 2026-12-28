@@ -32,6 +32,7 @@ import {
   addStudyDailyEntryStrict,
   syncAggregatePeriodicStudyLog,
   isPeriodClosed,
+  getPeriodScheduleStatus,
   isCoreCurriculumProgram,
   isStudentEnrolledInProgram,
   buildStudentCandidateIds,
@@ -275,7 +276,8 @@ export const StudentMobileStudy: React.FC<StudentMobileStudyProps> = () => {
     return periods.find((p) => p.id === activePeriodId) || periods[0] || null;
   }, [periods, activePeriodId]);
 
-  const isCurrentPeriodClosed = isPeriodClosed(activePeriod);
+  const activePeriodSchedule = getPeriodScheduleStatus(activePeriod);
+  const isCurrentPeriodClosed = activePeriodSchedule.isClosed;
 
   const currentPeriodEntries = useMemo(() => {
     return dailyEntries.filter((e) => e.periodId === activePeriodId);
@@ -379,7 +381,13 @@ export const StudentMobileStudy: React.FC<StudentMobileStudyProps> = () => {
     setValidationError('');
 
     if (!activePeriod || isCurrentPeriodClosed) {
-      setValidationError('این دوره مطالعاتی بسته شده است و امکان ثبت ساعت وجود ندارد.');
+      setValidationError(
+        activePeriodSchedule.isScheduledFuture
+          ? `زمان باز شدن این دوره (${activePeriodSchedule.openLabel}) هنوز فرا نرسیده است.`
+          : activePeriodSchedule.isAutoClosed
+          ? `مهلت ثبت این دوره (${activePeriodSchedule.closeLabel}) به پایان رسیده و قفل شده است.`
+          : 'این دوره مطالعاتی بسته شده است و امکان ثبت ساعت وجود ندارد.'
+      );
       return;
     }
 
@@ -554,10 +562,10 @@ export const StudentMobileStudy: React.FC<StudentMobileStudyProps> = () => {
               className="min-h-[40px] max-w-[132px] bg-white/15 text-white border border-white/20 rounded-xl px-2.5 py-1.5 text-[11px] font-bold focus:outline-hidden cursor-pointer shrink-0"
             >
               {periods.map((p) => {
-                const closed = isPeriodClosed(p);
+                const sched = getPeriodScheduleStatus(p);
                 return (
                   <option key={p.id} value={p.id} className="text-slate-900">
-                    {p.title} {closed ? '(بسته)' : '(فعال)'}
+                    {p.title} {sched.isScheduledFuture ? '(زمان‌بندی)' : sched.isAutoClosed ? '(قفل خودکار)' : sched.isClosed ? '(بسته)' : '(فعال)'}
                   </option>
                 );
               })}
@@ -636,7 +644,13 @@ export const StudentMobileStudy: React.FC<StudentMobileStudyProps> = () => {
         {isCurrentPeriodClosed && (
           <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold rounded-2xl flex items-center gap-2">
             <AlertCircle size={16} className="text-rose-600 shrink-0" />
-            <span>این دوره مطالعاتی توسط مسئول آموزش بسته شده است و امکان ثبت ساعت وجود ندارد.</span>
+            <span>
+              {activePeriodSchedule.isScheduledFuture
+                ? `این دوره مطالعاتی در تاریخ ${activePeriodSchedule.openLabel} به صورت خودکار باز خواهد شد.`
+                : activePeriodSchedule.isAutoClosed
+                ? `مهلت این دوره در تاریخ ${activePeriodSchedule.closeLabel} به پایان رسیده و برای همه کاربران قفل شده است.`
+                : 'این دوره مطالعاتی بسته شده است و امکان ثبت ساعت وجود ندارد.'}
+            </span>
           </div>
         )}
 
@@ -843,7 +857,13 @@ export const StudentMobileStudy: React.FC<StudentMobileStudyProps> = () => {
         {isCurrentPeriodClosed ? (
           <div className="w-full min-h-[46px] py-2.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 font-black text-xs flex items-center justify-center gap-1.5">
             <AlertCircle size={15} className="text-rose-600" />
-            <span>دوره مطالعاتی بسته شده است (غیرقابل ثبت)</span>
+            <span>
+              {activePeriodSchedule.isScheduledFuture
+                ? `بازگشایی خودکار در ${activePeriodSchedule.openLabel}`
+                : activePeriodSchedule.isAutoClosed
+                ? `قفل‌شده خودکار (${activePeriodSchedule.closeLabel})`
+                : 'دوره مطالعاتی بسته شده است (غیرقابل ثبت)'}
+            </span>
           </div>
         ) : (
           <motion.button

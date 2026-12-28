@@ -44,7 +44,7 @@ import StudentStudyPortal from './study/StudentStudyPortal';
 import FreeStudyRulesModal from './study/FreeStudyRulesModal';
 import StudentCourseStudyDetailModal from './study/StudentCourseStudyDetailModal';
 import StudyChartsAndAnalyticsSection from './study/StudyChartsAndAnalyticsSection';
-import { calculatePeriodAverages, exportStudyStatsCSV, isPeriodClosed, isStudentExempt, formatMinutesToHoursAndMinutes } from './study/studyUtils';
+import { calculatePeriodAverages, exportStudyStatsCSV, isPeriodClosed, getPeriodScheduleStatus, getAllSystemGrades, isStudentExempt, formatMinutesToHoursAndMinutes } from './study/studyUtils';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import {
   MobileSectionHeader,
@@ -433,6 +433,7 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
                 status: updatedStatus ? 'closed' : 'open',
                 isActive: !updatedStatus,
                 manuallyOpened: !updatedStatus,
+                manualOpenedAt: !updatedStatus ? nowIso : (p as any).manualOpenedAt,
                 updatedAt: nowIso
               } as any)
             : p
@@ -442,8 +443,8 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
       // Show immediate feedback toast on the page
       showToast(
         updatedStatus
-          ? `🔒 دوره مطالعاتی «${period.title}» بسته شد و امکان ثبت برای طلاب غیرفعال گردید.`
-          : `🟢 دوره مطالعاتی «${period.title}» باز شد و امکان ثبت برای طلاب فعال گردید.`,
+          ? `دوره مطالعاتی «${period.title}» بسته شد و امکان ثبت برای همه کاربران غیرفعال گردید.`
+          : `دوره مطالعاتی «${period.title}» باز شد و امکان ثبت فعال گردید.`,
         updatedStatus ? 'warning' : 'success'
       );
 
@@ -453,6 +454,7 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
         status: updatedStatus ? 'closed' : 'open',
         isActive: !updatedStatus,
         manuallyOpened: !updatedStatus,
+        manualOpenedAt: !updatedStatus ? nowIso : (period as any).manualOpenedAt,
         updatedAt: nowIso
       } as any);
       await localDb.flushSyncQueue();
@@ -1251,7 +1253,8 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
                             periods.map(period => {
                               const isSelected = selectedPeriod?.id === period.id;
                               const pAvg = calculatePeriodAverages(period.id, allLogs);
-                              const pClosed = isPeriodClosed(period);
+                              const pSchedule = getPeriodScheduleStatus(period);
+                              const pClosed = pSchedule.isClosed;
 
                               return (
                                 <div
@@ -1269,7 +1272,13 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
                                     <div className="flex items-center gap-1.5">
                                       {isSelected && <Check size={14} className="text-indigo-600" />}
                                       <span className="text-xs truncate">{period.title}</span>
-                                      {pClosed && <span className="text-[10px] text-rose-500 font-bold">(بسته)</span>}
+                                      {pSchedule.isScheduledFuture ? (
+                                        <span className="text-[10px] text-amber-600 font-bold">(زمان‌بندی‌شده)</span>
+                                      ) : pSchedule.isAutoClosed ? (
+                                        <span className="text-[10px] text-rose-600 font-bold">(قفل خودکار)</span>
+                                      ) : pClosed ? (
+                                        <span className="text-[10px] text-rose-500 font-bold">(بسته)</span>
+                                      ) : null}
                                     </div>
                                     <p className="text-[10px] text-slate-400 font-medium">
                                       موظفی: {Math.round((period.mandatoryHours || 0) * 60)} د • {pAvg.activeCount} ثبت
@@ -1347,18 +1356,40 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
                     <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
                     <h3 className="text-base font-black text-slate-800">{selectedPeriod.title}</h3>
                     
-                    {/* Lock/Closed Status Badge */}
-                    {isPeriodClosedForSelected ? (
-                      <span className="px-2.5 py-0.5 bg-rose-100 text-rose-700 rounded-full text-[11px] font-black flex items-center gap-1 border border-rose-200">
-                        <Lock size={12} />
-                        بسته شده برای طلاب
-                      </span>
-                    ) : (
-                      <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-black flex items-center gap-1 border border-emerald-200">
-                        <Unlock size={12} />
-                        باز برای ثبت طلاب
-                      </span>
-                    )}
+                    {/* Lock/Closed/Scheduled Status Badge */}
+                    {(() => {
+                      const sched = getPeriodScheduleStatus(selectedPeriod);
+                      if (sched.isScheduledFuture) {
+                        return (
+                          <span className="px-2.5 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-black flex items-center gap-1 border border-amber-200">
+                            <Clock size={12} />
+                            در انتظار بازگشایی خودکار ({sched.openLabel})
+                          </span>
+                        );
+                      }
+                      if (sched.isAutoClosed) {
+                        return (
+                          <span className="px-2.5 py-0.5 bg-rose-100 text-rose-800 rounded-full text-[11px] font-black flex items-center gap-1 border border-rose-200">
+                            <Lock size={12} />
+                            قفل‌شده خودکار ({sched.closeLabel})
+                          </span>
+                        );
+                      }
+                      if (isPeriodClosedForSelected) {
+                        return (
+                          <span className="px-2.5 py-0.5 bg-rose-100 text-rose-700 rounded-full text-[11px] font-black flex items-center gap-1 border border-rose-200">
+                            <Lock size={12} />
+                            بسته شده برای همه کاربران
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-black flex items-center gap-1 border border-emerald-200">
+                          <Unlock size={12} />
+                          باز برای ثبت طلاب
+                        </span>
+                      );
+                    })()}
 
                     {isGradeExemptForSelected && (
                       <span className="px-2.5 py-0.5 bg-purple-100 text-purple-700 rounded-full text-[11px] font-black flex items-center gap-1 border border-purple-200">
@@ -1369,7 +1400,8 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
                   </div>
                   <p className="text-xs text-slate-500 font-medium mt-1">
                     بازه زمانی: {selectedPeriod.startDate ? new Date(selectedPeriod.startDate).toLocaleDateString('fa-IR') : '---'} تا {selectedPeriod.endDate ? new Date(selectedPeriod.endDate).toLocaleDateString('fa-IR') : '---'}
-                    {selectedPeriod.deadlineDate && ` • مهلت ثبت: ${new Date(selectedPeriod.deadlineDate).toLocaleDateString('fa-IR')}`}
+                    {selectedPeriod.autoOpenDate && ` • باز شدن خودکار: ${selectedPeriod.autoOpenDate}${selectedPeriod.autoOpenTime ? ` ساعت ${selectedPeriod.autoOpenTime}` : ''}`}
+                    {(selectedPeriod.autoCloseDate || selectedPeriod.deadlineDate) && ` • قفل خودکار: ${selectedPeriod.autoCloseDate || selectedPeriod.deadlineDate}${selectedPeriod.autoCloseTime ? ` ساعت ${selectedPeriod.autoCloseTime}` : ''}`}
                   </p>
                 </div>
 
@@ -1412,7 +1444,7 @@ export default function StudyStats({ initialStudentId }: StudyStatsProps) {
                         </button>
                         <div className="hidden group-hover:block absolute left-0 top-full mt-1 w-56 p-3 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 space-y-2">
                           <p className="text-[11px] font-black text-slate-700 border-b pb-1.5">معافیت کلی پایه از این دوره (توسط مسئول آموزش):</p>
-                          {['پایه ۷', 'پایه ۸', 'پایه ۹', 'پایه ۱۰'].map(grade => {
+                          {getAllSystemGrades(students).map(grade => {
                             const isExempt = (selectedPeriod.exemptGrades || []).includes(grade);
                             return (
                               <button

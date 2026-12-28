@@ -4170,11 +4170,160 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-2.5"
                 : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5";
 
+              const toEnglishDigits = (val: string) =>
+                val
+                  .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 1776))
+                  .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632));
+
+              const toPersianDigits = (val: number | string) =>
+                String(val).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+
+              const resolveGradeGroup = (rawGrade: string | undefined, kind: 'academic' | 'counseling' | 'self_reporting') => {
+                const raw = String(rawGrade || '').trim();
+                const fallback = kind === 'counseling' ? 'مشاوره' : kind === 'self_reporting' ? 'خوداظهاری' : 'عمومی';
+                if (!raw) {
+                  return { key: `txt:${fallback}`, label: fallback, sortOrder: 999, isNumeric: false };
+                }
+
+                const eng = toEnglishDigits(raw);
+                const digitMatch = eng.match(/\d+/);
+                if (digitMatch) {
+                  const num = Number(digitMatch[0]);
+                  if (Number.isFinite(num) && num >= 1 && num <= 20) {
+                    return {
+                      key: `num:${num}`,
+                      label: `پایه ${toPersianDigits(num)}`,
+                      sortOrder: num,
+                      isNumeric: true
+                    };
+                  }
+                }
+
+                const wordGrades: Array<[string, number]> = [
+                  ['دوازدهم', 12],
+                  ['یازدهم', 11],
+                  ['دهم', 10],
+                  ['نهم', 9],
+                  ['هشتم', 8],
+                  ['هفتم', 7],
+                  ['ششم', 6],
+                  ['پنجم', 5],
+                  ['چهارم', 4],
+                  ['سوم', 3],
+                  ['دوم', 2],
+                  ['اول', 1]
+                ];
+                for (const [word, num] of wordGrades) {
+                  if (raw.includes(word)) {
+                    return {
+                      key: `num:${num}`,
+                      label: `پایه ${toPersianDigits(num)}`,
+                      sortOrder: num,
+                      isNumeric: true
+                    };
+                  }
+                }
+
+                return { key: `txt:${raw}`, label: raw, sortOrder: 500, isNumeric: false };
+              };
+
+              const groupProgramsByGrade = (list: any[], kind: 'academic' | 'counseling' | 'self_reporting') => {
+                const map = new Map<string, { key: string; label: string; sortOrder: number; isNumeric: boolean; items: any[] }>();
+                list.forEach(prog => {
+                  const info = resolveGradeGroup(prog.grade, kind);
+                  const existing = map.get(info.key);
+                  if (existing) {
+                    existing.items.push(prog);
+                  } else {
+                    map.set(info.key, { ...info, items: [prog] });
+                  }
+                });
+                return Array.from(map.values()).sort((a, b) => {
+                  if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+                  return a.label.localeCompare(b.label, 'fa');
+                });
+              };
+
+              const renderGradeGroupedCards = (list: any[], kind: 'academic' | 'counseling' | 'self_reporting') => {
+                const groups = groupProgramsByGrade(list, kind);
+                return (
+                  <div className="space-y-5">
+                    {groups.map((group) => {
+                      let gRec = 0;
+                      let gSub = 0;
+                      let gCanc = 0;
+                      let gPend = 0;
+                      group.items.forEach(p => {
+                        const st = getStatusCardData(p);
+                        if (st.statusKey === 'recorded') gRec++;
+                        else if (st.statusKey === 'substitute') gSub++;
+                        else if (st.statusKey === 'cancelled' || st.statusKey === 'holiday') gCanc++;
+                        else if (st.statusKey === 'pending') gPend++;
+                      });
+
+                      const summaryItems = [
+                        gRec > 0 ? { key: 'rec', count: gRec, label: 'ثبت‌شده', cls: 'text-emerald-700' } : null,
+                        gSub > 0 ? { key: 'sub', count: gSub, label: 'جایگزین', cls: 'text-sky-700' } : null,
+                        gCanc > 0 ? { key: 'canc', count: gCanc, label: 'تعطیل', cls: 'text-amber-700' } : null,
+                        gPend > 0 ? { key: 'pend', count: gPend, label: 'ثبت‌نشده', cls: 'text-rose-600' } : null
+                      ].filter(Boolean) as Array<{ key: string; count: number; label: string; cls: string }>;
+
+                      return (
+                        <div key={group.key} className="space-y-2.5">
+                          <div className="flex items-center gap-3">
+                            <div className="flex items-center gap-2 shrink-0">
+                              <h4
+                                className={cn(
+                                  "px-2.5 py-1 rounded-lg text-[11.5px] font-black whitespace-nowrap leading-none",
+                                  group.isNumeric
+                                    ? "bg-slate-900 text-white"
+                                    : "bg-slate-100 text-slate-800"
+                                )}
+                              >
+                                {group.label}
+                              </h4>
+                              <span className="text-[11px] font-semibold text-slate-400 font-mono tabular-nums whitespace-nowrap">
+                                {toPersianDigits(group.items.length)} کلاس
+                              </span>
+                            </div>
+
+                            <div
+                              className="h-px flex-1 bg-slate-200/90"
+                              aria-hidden="true"
+                            />
+
+                            {summaryItems.length > 0 && (
+                              <div className="flex items-center gap-2 text-[10.5px] font-bold shrink-0 whitespace-nowrap">
+                                {summaryItems.map((item, idx) => (
+                                  <React.Fragment key={item.key}>
+                                    {idx > 0 && (
+                                      <span aria-hidden="true" className="text-slate-300">·</span>
+                                    )}
+                                    <span className={cn("font-mono tabular-nums", item.cls)}>
+                                      {toPersianDigits(item.count)}
+                                      <span className="font-vazir font-medium text-slate-500 hidden sm:inline"> {item.label}</span>
+                                    </span>
+                                  </React.Fragment>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className={gridClasses}>
+                            {group.items.map(prog => renderClassStatusCard(prog, kind))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              };
+
               return (
-                <div className="space-y-6 pt-1">
+                <div className="space-y-7 pt-1">
                   {/* SECTION 1: ACADEMIC CLASSES */}
                   {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'academic') && academicProgs.length > 0 && (
-                    <section className="space-y-3">
+                    <section className="space-y-3.5">
                       <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
                         <div className="flex items-center gap-2">
                           <h3 className="text-xs sm:text-[13px] font-black text-slate-900">کلاس‌های درسی و آموزشی اصلی</h3>
@@ -4186,30 +4335,26 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                           </span>
                         )}
                       </div>
-                      <div className={gridClasses}>
-                        {academicProgs.map(prog => renderClassStatusCard(prog, 'academic'))}
-                      </div>
+                      {renderGradeGroupedCards(academicProgs, 'academic')}
                     </section>
                   )}
 
                   {/* SECTION 2: COUNSELING CLASSES */}
                   {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'counseling') && counselingProgs.length > 0 && (
-                    <section className="space-y-3">
+                    <section className="space-y-3.5">
                       <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
                         <div className="flex items-center gap-2">
                           <h3 className="text-xs sm:text-[13px] font-black text-slate-900">کلاس‌ها و جلسات مشاوره و تربیتی</h3>
                           <span className="text-xs text-slate-400 font-bold font-mono tabular-nums">· {counselingProgs.length}</span>
                         </div>
                       </div>
-                      <div className={gridClasses}>
-                        {counselingProgs.map(prog => renderClassStatusCard(prog, 'counseling'))}
-                      </div>
+                      {renderGradeGroupedCards(counselingProgs, 'counseling')}
                     </section>
                   )}
 
                   {/* SECTION 3: SELF-REPORTING CLASSES */}
                   {selfReportingProgs.length > 0 && (
-                    <section className="space-y-3">
+                    <section className="space-y-3.5">
                       <div className="flex items-center justify-between border-b border-slate-200/80 pb-2 gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
                           <h3 className="text-xs sm:text-[13px] font-black text-slate-900">کلاس‌های خوداظهاری طلاب</h3>
@@ -4219,9 +4364,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                           ثبت مستقیم از پنل شخصی هر طلبه
                         </span>
                       </div>
-                      <div className={gridClasses}>
-                        {selfReportingProgs.map(prog => renderClassStatusCard(prog, 'self_reporting'))}
-                      </div>
+                      {renderGradeGroupedCards(selfReportingProgs, 'self_reporting')}
                     </section>
                   )}
                 </div>

@@ -52,6 +52,7 @@ import {
   getLogMetrics, 
   calculatePeriodAverages, 
   isPeriodClosed, 
+  getPeriodScheduleStatus,
   isStudentExempt, 
   formatMinutesToHoursAndMinutes,
   addStudyDailyEntryStrict,
@@ -351,10 +352,11 @@ export default function StudentStudyPortal({
 
   const calculatedTotalHours = Math.round((calculatedTotalMinutes / 60) * 10) / 10;
 
-  const isCurrentPeriodClosed = isPeriodClosed(currentPeriod);
+  const currentPeriodSchedule = getPeriodScheduleStatus(currentPeriod);
+  const isCurrentPeriodClosed = currentPeriodSchedule.isClosed;
   const isCurrentStudentExempt = isStudentExempt(currentPeriod, student, currentPeriodLog);
 
-  // When a period is closed or exempt, registration is strictly locked
+  // When a period is closed, not yet open, or exempt, registration is strictly locked
   const isReadOnlyForUser = isCurrentPeriodClosed || isCurrentStudentExempt || (currentUser?.level === 3 && !currentPeriod);
 
   // Quick preset minute addition helpers for courses and free study
@@ -388,8 +390,12 @@ export default function StudentStudyPortal({
     if (!currentPeriod || isReadOnlyForUser || isCurrentPeriodClosed) {
       emitSaveConfirmation({
         variant: 'warning',
-        title: 'دوره مطالعاتی بسته است',
-        message: 'این دوره مطالعاتی بسته شده است و امکان ثبت ساعت کارکرد وجود ندارد.'
+        title: currentPeriodSchedule.isScheduledFuture ? 'زمان باز شدن دوره فرا نرسیده است' : 'دوره مطالعاتی بسته است',
+        message: currentPeriodSchedule.isScheduledFuture
+          ? `این دوره مطالعاتی در تاریخ ${currentPeriodSchedule.openLabel} به صورت خودکار باز خواهد شد.`
+          : currentPeriodSchedule.isAutoClosed
+          ? `مهلت این دوره در تاریخ ${currentPeriodSchedule.closeLabel} به پایان رسیده و به صورت خودکار قفل شده است.`
+          : 'این دوره مطالعاتی بسته شده است و امکان ثبت ساعت کارکرد وجود ندارد.'
       });
       return;
     }
@@ -927,11 +933,11 @@ export default function StudentStudyPortal({
                   className="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 transition-all cursor-pointer min-w-[210px]"
                 >
                   {validPeriods.map(p => {
-                    const closed = isPeriodClosed(p);
+                    const sched = getPeriodScheduleStatus(p);
                     const exempt = isStudentExempt(p, student);
                     return (
                       <option key={p.id} value={p.id}>
-                        {p.title} {closed ? '(🔒 بسته)' : exempt ? '(🛡️ معاف)' : '(🟢 باز / فعال)'}
+                        {p.title} {sched.isScheduledFuture ? '(در انتظار بازگشایی)' : sched.isAutoClosed ? '(قفل خودکار)' : sched.isClosed ? '(بسته)' : exempt ? '(معاف)' : '(باز / فعال)'}
                       </option>
                     );
                   })}
@@ -967,15 +973,25 @@ export default function StudentStudyPortal({
                         <ShieldCheck size={14} />
                         معاف شده‌اید
                       </span>
+                    ) : currentPeriodSchedule.isScheduledFuture ? (
+                      <span className="px-3 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl font-black flex items-center gap-1">
+                        <Lock size={14} />
+                        بازگشایی در {currentPeriodSchedule.openLabel}
+                      </span>
+                    ) : currentPeriodSchedule.isAutoClosed ? (
+                      <span className="px-3 py-1 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl font-black flex items-center gap-1">
+                        <Lock size={14} />
+                        قفل‌شده در {currentPeriodSchedule.closeLabel}
+                      </span>
                     ) : isCurrentPeriodClosed ? (
                       <span className="px-3 py-1 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl font-black flex items-center gap-1">
                         <Lock size={14} />
-                        دوره بسته شده (🔒)
+                        دوره بسته شده
                       </span>
                     ) : (
                       <span className="px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl font-black flex items-center gap-1">
                         <Unlock size={14} />
-                        امکان ثبت فعال است (🟢)
+                        امکان ثبت فعال است
                       </span>
                     )}
                   </div>

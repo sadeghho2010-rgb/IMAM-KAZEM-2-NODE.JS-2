@@ -44,7 +44,6 @@ import { cn, formatStudentDisplayName } from '../../lib/utils';
 import { useAuth } from '../../context/AuthContext';
 
 export type TableDisplayMode = 
-  | 'ALL_SPLIT'            // تفکیک دروس اصلی + آزاد + مجموع
   | 'AGGREGATED_TOTALS'    // مجموع دروس اصلی + مجموع آزاد + مجموع کل
   | 'TOTAL_ONLY'           // فقط مجموع کل
   | 'STUDY_ONLY'           // فقط مطالعه
@@ -63,7 +62,6 @@ export interface PeriodColumnsVisibility {
   needsFollowUp: boolean;
   individualExempt: boolean;
   warningNotice: boolean;
-  warningStatus: boolean;
   coreStudyMinutes: boolean;
   coreDiscussionMinutes: boolean;
   coreTotalMinutes: boolean;
@@ -74,6 +72,34 @@ export interface PeriodColumnsVisibility {
   diffAvg: boolean;
   statusMandatory: boolean;
 }
+
+const DEFAULT_PERIOD_COLS: PeriodColumnsVisibility = {
+  grade: true,
+  needsFollowUp: true,
+  individualExempt: true,
+  warningNotice: true,
+  coreStudyMinutes: true,
+  coreDiscussionMinutes: true,
+  coreTotalMinutes: true,
+  freeStudyMinutes: true,
+  totalMinutes: true,
+  diffMandatory: true,
+  diffCoreMandatory: true,
+  diffAvg: true,
+  statusMandatory: true
+};
+
+const PERIOD_VIEW_CACHE_KEY = 'study_period_view_settings_v1';
+
+const loadCachedPeriodViewSettings = () => {
+  try {
+    const raw = localStorage.getItem(PERIOD_VIEW_CACHE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
 
 interface PeriodViewTableProps {
   period: StudyPeriod;
@@ -104,10 +130,30 @@ export default function PeriodViewTable({
     setTimeout(() => setCopiedPhoneId(null), 2000);
   };
 
-  const [displayMode, setDisplayMode] = useState<TableDisplayMode>('AGGREGATED_TOTALS');
-  const [warningFilter, setWarningFilter] = useState<WarningFilterType>('ALL');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [gradeFilter, setGradeFilter] = useState<string>('ALL');
+  const [inlineToast, setInlineToast] = useState<{ msg: string; tone: 'success' | 'info' | 'error' } | null>(null);
+  const showInlineToast = (msg: string, tone: 'success' | 'info' | 'error' = 'success') => {
+    setInlineToast({ msg, tone });
+    setTimeout(() => setInlineToast(prev => (prev?.msg === msg ? null : prev)), 2800);
+  };
+
+  const cachedSettings = useMemo(() => loadCachedPeriodViewSettings(), []);
+
+  const [displayMode, setDisplayMode] = useState<TableDisplayMode>(() => {
+    const m = cachedSettings?.displayMode;
+    if (m === 'AGGREGATED_TOTALS' || m === 'TOTAL_ONLY' || m === 'STUDY_ONLY' || m === 'DISCUSSION_ONLY') {
+      return m;
+    }
+    return 'AGGREGATED_TOTALS';
+  });
+  const [warningFilter, setWarningFilter] = useState<WarningFilterType>(() => {
+    const wf = cachedSettings?.warningFilter;
+    if (wf === 'ALL' || wf === 'COMMENDED_ONLY' || wf === 'WARNINGS_ONLY' || wf === 'CORE_DEFICIT_ONLY' || wf === 'TOTAL_DEFICIT_ONLY' || wf === 'NO_WARNING') {
+      return wf;
+    }
+    return 'ALL';
+  });
+  const [searchTerm, setSearchTerm] = useState<string>(() => typeof cachedSettings?.searchTerm === 'string' ? cachedSettings.searchTerm : '');
+  const [gradeFilter, setGradeFilter] = useState<string>(() => typeof cachedSettings?.gradeFilter === 'string' ? cachedSettings.gradeFilter : 'ALL');
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
   const filterRef = useRef<HTMLDivElement>(null);
 
@@ -133,22 +179,32 @@ export default function PeriodViewTable({
     return () => unsub();
   }, []);
 
-  const [cols, setCols] = useState<PeriodColumnsVisibility>({
-    grade: true,
-    needsFollowUp: true,
-    individualExempt: true,
-    warningNotice: true,
-    warningStatus: true,
-    coreStudyMinutes: true,
-    coreDiscussionMinutes: true,
-    coreTotalMinutes: true,
-    freeStudyMinutes: true,
-    totalMinutes: true,
-    diffMandatory: true,
-    diffCoreMandatory: true,
-    diffAvg: true,
-    statusMandatory: true
+  const [cols, setCols] = useState<PeriodColumnsVisibility>(() => {
+    if (cachedSettings?.cols && typeof cachedSettings.cols === 'object') {
+      return {
+        ...DEFAULT_PERIOD_COLS,
+        ...Object.keys(DEFAULT_PERIOD_COLS).reduce((acc, k) => {
+          if (typeof cachedSettings.cols[k] === 'boolean') {
+            (acc as any)[k] = cachedSettings.cols[k];
+          }
+          return acc;
+        }, {} as Partial<PeriodColumnsVisibility>)
+      };
+    }
+    return DEFAULT_PERIOD_COLS;
   });
+
+  // Persist filters, display mode, and column arrangement across navigation
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PERIOD_VIEW_CACHE_KEY,
+        JSON.stringify({ displayMode, warningFilter, gradeFilter, searchTerm, cols })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [displayMode, warningFilter, gradeFilter, searchTerm, cols]);
 
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [todos, setTodos] = useState<Todo[]>([]);
@@ -218,43 +274,46 @@ export default function PeriodViewTable({
     return () => unsub();
   }, []);
 
-  const handleRegisterWarning = async (student: Student, warningStatus: StudyWarningStatus) => {
+  // Direct toggle: click once to register warning immediately (no workflow approval), click again to delete it.
+  const handleToggleDirectWarning = async (student: Student, warningStatus: StudyWarningStatus) => {
     try {
-      const existingWf = workflowItems.find(w => 
-        w.category === 'study_deficit_warning' && 
-        w.studentId === student.id && 
-        (w.details?.periodId === period.id || w.title?.includes(period.title))
+      const matchingItems = workflowItems.filter(w =>
+        w.category === 'study_deficit_warning' &&
+        w.studentId === student.id &&
+        w.status !== 'rejected' &&
+        (w.periodId === period.id || w.details?.periodId === period.id || w.title?.includes(period.title))
       );
 
-      if (existingWf) {
-        alert(`ثبت اخطار برای ${student.name} قبلاً انجام شده و در وضعیت «${
-          existingWf.status === 'approved' ? 'ثبت قطعی' :
-          existingWf.status === 'pending' ? 'در انتظار تایید' : 'رد اخطار'
-        }» می‌باشد.`);
+      if (matchingItems.length > 0) {
+        // Optimistic immediate removal
+        const removeIds = new Set(matchingItems.map(m => m.id));
+        setWorkflowItems(prev => prev.filter(w => !removeIds.has(w.id)));
+        await Promise.all(matchingItems.map(m => localDb.deleteDoc('workflow_items', m.id)));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('workflow_items_updated'));
+        }
+        showInlineToast(`اخطار مطالعاتی ${formatStudentDisplayName(student, 'طلبه')} حذف شد.`, 'info');
         return;
       }
 
-      let descText = `طلبه ${student.name} (${student.grade || 'پایه نامشخص'}) در دوره مطالعاتی «${period.title}»: `;
-      if (warningStatus.warningType === 'deficit_both') {
-        descText += `دارای ${warningStatus.coreDeficitMinutes.toLocaleString('fa-IR')} دقیقه کسری دروس اصلی (حداقل موظفی ${warningStatus.mandatoryCoreMinutes}د) و ${warningStatus.totalDeficitMinutes.toLocaleString('fa-IR')} دقیقه کسری موظفی کل (موظفی ${warningStatus.mandatoryTotalMinutes}د) می‌باشد. مستحق اخطار دوگانه.`;
-      } else if (warningStatus.warningType === 'deficit_core_only') {
-        descText += `دارای ${warningStatus.coreDeficitMinutes.toLocaleString('fa-IR')} دقیقه کسری از حداقل مطالعه و مباحثه دروس اصلی (${warningStatus.mandatoryCoreMinutes} دقیقه) می‌باشد؛ اگرچه ممکن است مجموع کل با مطالعه آزاد تکمیل شده باشد، طبق ضوابط مجاز نبوده و مستحق اخطار است.`;
-      } else {
-        descText += `دارای ${warningStatus.totalDeficitMinutes.toLocaleString('fa-IR')} دقیقه کسری از موظفی کل دوره (${warningStatus.mandatoryTotalMinutes} دقیقه) می‌باشد. مستحق اخطار کسری مطالعه.`;
-      }
+      const descText = `طلبه ${formatStudentDisplayName(student, 'طلبه')} (${student.grade || 'پایه نامشخص'}) در دوره مطالعاتی «${period.title}»: ${warningStatus.statusLabel}`;
 
       const newWfItem: WorkflowItem = {
-        id: `wf_warning_${Date.now()}_${student.id}`,
-        type: 'approval',
+        id: `wf_warning_direct_${period.id}_${student.id}_${Date.now()}`,
+        type: 'report_notice',
         category: 'study_deficit_warning',
-        title: `اخطار کسری مطالعه: ${student.name} - ${period.title}`,
+        title: `اخطار کسری مطالعه: ${formatStudentDisplayName(student, 'طلبه')} - ${period.title}`,
         description: descText,
-        status: 'pending',
+        status: 'approved',
         grade: student.grade || 'همه پایه‌ها',
         studentId: student.id,
         studentName: student.name,
         nationalId: student.nationalId,
-        requiresEducationApproval: true,
+        periodId: period.id,
+        periodTitle: period.title,
+        requiresEducationApproval: false,
+        approvedByName: currentUser?.name || currentUser?.roleTitle || 'ثبت مستقیم',
+        approvedAt: new Date().toISOString(),
         details: {
           periodId: period.id,
           periodTitle: period.title,
@@ -264,16 +323,22 @@ export default function PeriodViewTable({
           warningType: warningStatus.warningType,
           mandatoryTotalMinutes: warningStatus.mandatoryTotalMinutes,
           mandatoryCoreMinutes: warningStatus.mandatoryCoreMinutes,
-          mandatoryHours: period.mandatoryHours || 0
+          mandatoryHours: period.mandatoryHours || 0,
+          directRegistration: true
         },
         createdAt: new Date().toISOString()
       };
 
+      // Optimistic immediate registration
+      setWorkflowItems(prev => [newWfItem, ...prev]);
       await localDb.addDoc('workflow_items', newWfItem);
-      alert(`درخواست صدور ${warningStatus.shortBadge} برای ${formatStudentDisplayName(student, 'طلبه')} جهت تایید به بخش «جریان کار» ارسال گردید.`);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('workflow_items_updated'));
+      }
+      showInlineToast(`اخطار برای ${formatStudentDisplayName(student, 'طلبه')} ثبت شد.`, 'success');
     } catch (err) {
-      console.error("Error registering warning workflow item:", err);
-      alert("خطا در ثبت اخطار در جریان کار");
+      console.error("Error toggling direct warning:", err);
+      showInlineToast("خطا در ثبت یا حذف اخطار", 'error');
     }
   };
 
@@ -379,7 +444,8 @@ export default function PeriodViewTable({
       const wfItem = workflowItems.find(w => 
         w.category === 'study_deficit_warning' && 
         w.studentId === student.id && 
-        (w.details?.periodId === period.id || w.title?.includes(period.title))
+        w.status !== 'rejected' &&
+        (w.periodId === period.id || w.details?.periodId === period.id || w.title?.includes(period.title))
       );
 
       return {
@@ -493,7 +559,7 @@ export default function PeriodViewTable({
       const rowsToExport = filteredRows;
       const headers: string[] = ['ردیف', 'نام و نام خانوادگی', 'پایه تحصیلی'];
 
-      if (exportAllDetails || displayMode === 'ALL_SPLIT') {
+      if (exportAllDetails) {
         allEnrolledCourses.forEach(c => {
           headers.push(`مطالعه ${c.title} (دقیقه)`);
           headers.push(`مباحثه ${c.title} (دقیقه)`);
@@ -510,8 +576,8 @@ export default function PeriodViewTable({
       headers.push('حداقل موظفی دروس اصلی (دقیقه)');
       headers.push('کسر/مازاد کل (دقیقه)');
       headers.push('کسر/مازاد دروس اصلی (دقیقه)');
-      headers.push('وضعیت اخطار و انضباطی');
-      headers.push('توضیحات اخطار');
+      headers.push('اخطار ثبت‌شده');
+      headers.push('توضیحات');
 
       const csvRows = [headers.join(',')];
 
@@ -522,7 +588,7 @@ export default function PeriodViewTable({
           `"${r.student.grade || '---'}"`
         ];
 
-        if (exportAllDetails || displayMode === 'ALL_SPLIT') {
+        if (exportAllDetails) {
           allEnrolledCourses.forEach(c => {
             const courseDetail = r.log?.coursesBreakdown?.find(cb => cb.courseId === c.id || cb.courseTitle === c.title);
             rowVals.push((courseDetail?.studyMinutes || 0).toString());
@@ -540,7 +606,7 @@ export default function PeriodViewTable({
         rowVals.push(mandatoryCoreMinutes.toString());
         rowVals.push(r.diffTotalMandatory.toString());
         rowVals.push(r.diffCoreMandatory.toString());
-        rowVals.push(`"${r.warningStatus.shortBadge.replace(/"/g, '""')}"`);
+        rowVals.push(`"${r.wfItem ? 'اخطار ثبت شده' : (r.warningStatus.hasWarning ? 'مشمول اخطار' : 'فاقد اخطار')}"`);
         rowVals.push(`"${r.warningStatus.statusLabel.replace(/"/g, '""')}"`);
 
         csvRows.push(rowVals.join(','));
@@ -556,12 +622,29 @@ export default function PeriodViewTable({
       URL.revokeObjectURL(url);
     } catch (e) {
       console.error("Error exporting table:", e);
-      alert("خطا در صدور خروجی اکسل");
+      showInlineToast("خطا در صدور خروجی اکسل", 'error');
     }
   };
 
   return (
     <div className="space-y-4">
+      {inlineToast && (
+        <div
+          className={cn(
+            "fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-xl text-xs font-black shadow-xl border flex items-center gap-2 transition-all",
+            inlineToast.tone === 'success'
+              ? "bg-emerald-600 text-white border-emerald-500"
+              : inlineToast.tone === 'error'
+              ? "bg-rose-600 text-white border-rose-500"
+              : "bg-slate-900 text-white border-slate-700"
+          )}
+        >
+          {inlineToast.tone === 'success' && <Check size={14} />}
+          {inlineToast.tone === 'error' && <AlertCircle size={14} />}
+          {inlineToast.tone === 'info' && <Info size={14} />}
+          <span>{inlineToast.msg}</span>
+        </div>
+      )}
       {/* Controls: Display Mode Tabs, Warning Filters & Search & Export */}
       <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -613,18 +696,6 @@ export default function PeriodViewTable({
               <MessageSquare size={14} />
               <span>فقط مباحثه</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setDisplayMode('ALL_SPLIT')}
-              className={cn(
-                "px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer",
-                displayMode === 'ALL_SPLIT' ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-              )}
-            >
-              <Layers size={14} />
-              <span>تفکیک دروس اصلی + آزاد (تفصیلی)</span>
-            </button>
           </div>
 
           {/* Export & Columns Drawer */}
@@ -637,20 +708,18 @@ export default function PeriodViewTable({
               title="خروجی فایل اکسل بر اساس جدول جاری"
             >
               <Download size={13} />
-              <span>خروجی اکسل ({displayMode === 'ALL_SPLIT' ? 'تفصیلی' : 'تجمیعی'})</span>
+              <span>خروجی اکسل (تجمیعی)</span>
             </button>
 
-            {displayMode !== 'ALL_SPLIT' && (
-              <button
-                type="button"
-                onClick={() => handleExportTable(true)}
-                className="px-3 py-2 bg-white hover:bg-slate-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                title="خروجی کامل تفصیلی به تفکیک تمام دروس اصلی"
-              >
-                <FileSpreadsheet size={13} className="text-emerald-600" />
-                <span>خروجی تفکیک دروس</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => handleExportTable(true)}
+              className="px-3 py-2 bg-white hover:bg-slate-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+              title="خروجی کامل تفصیلی به تفکیک تمام دروس اصلی"
+            >
+              <FileSpreadsheet size={13} className="text-emerald-600" />
+              <span>خروجی اکسل دروس</span>
+            </button>
 
             {/* Column Toggle Button */}
             <div ref={filterRef} className="relative">
@@ -677,23 +746,8 @@ export default function PeriodViewTable({
                       <span className="text-xs font-black text-slate-800">ستون‌های قابل نمایش:</span>
                       <button
                         type="button"
-                        onClick={() => setCols({
-                          grade: true,
-                          needsFollowUp: true,
-                          individualExempt: true,
-                          warningNotice: true,
-                          warningStatus: true,
-                          coreStudyMinutes: true,
-                          coreDiscussionMinutes: true,
-                          coreTotalMinutes: true,
-                          freeStudyMinutes: true,
-                          totalMinutes: true,
-                          diffMandatory: true,
-                          diffCoreMandatory: true,
-                          diffAvg: true,
-                          statusMandatory: true
-                        })}
-                        className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800"
+                        onClick={() => setCols({ ...DEFAULT_PERIOD_COLS })}
+                        className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
                       >
                         نمایش همه
                       </button>
@@ -715,10 +769,6 @@ export default function PeriodViewTable({
                       <label className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-rose-50/50 cursor-pointer bg-rose-50/30">
                         <input type="checkbox" checked={cols.warningNotice} onChange={() => setCols(p => ({ ...p, warningNotice: !p.warningNotice }))} className="rounded text-rose-600" />
                         <span className="text-rose-800 font-black">ثبت اخطار</span>
-                      </label>
-                      <label className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-amber-50/50 cursor-pointer bg-amber-50/30">
-                        <input type="checkbox" checked={cols.warningStatus} onChange={() => setCols(p => ({ ...p, warningStatus: !p.warningStatus }))} className="rounded text-amber-600" />
-                        <span className="text-amber-900 font-black">وضعیت اخطار</span>
                       </label>
                       <label className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-slate-50 cursor-pointer">
                         <input type="checkbox" checked={cols.coreStudyMinutes} onChange={() => setCols(p => ({ ...p, coreStudyMinutes: !p.coreStudyMinutes }))} className="rounded text-indigo-600" />
@@ -937,23 +987,10 @@ export default function PeriodViewTable({
               {cols.grade && <th className="px-3 py-3.5 text-center">پایه</th>}
               {cols.needsFollowUp && <th className="px-3 py-3.5 text-center bg-amber-50/60 text-amber-800 font-extrabold">نیاز به پیگیری</th>}
               {cols.individualExempt && <th className="px-3 py-3.5 text-center bg-purple-50/70 text-purple-900 font-extrabold whitespace-nowrap">معافیت موردی</th>}
-              {cols.warningNotice && <th className="px-3 py-3.5 text-center bg-rose-50/70 text-rose-800 font-extrabold">ثبت اخطار</th>}
-              {cols.warningStatus && <th className="px-3 py-3.5 text-center bg-amber-50/70 text-amber-900 font-extrabold">وضعیت اخطار</th>}
+              {cols.warningNotice && <th className="px-3 py-3.5 text-center bg-rose-50/70 text-rose-800 font-extrabold whitespace-nowrap">ثبت اخطار</th>}
 
-              {/* DETAILED MODE (ALL_SPLIT): Dynamic columns for each core course */}
-              {displayMode === 'ALL_SPLIT' && allEnrolledCourses.map(course => (
-                <React.Fragment key={course.id}>
-                  <th className="px-3 py-3.5 text-center bg-indigo-50/70 text-indigo-900 font-extrabold border-r border-indigo-100 whitespace-nowrap">
-                    مطالعه {course.title} (د)
-                  </th>
-                  <th className="px-3 py-3.5 text-center bg-emerald-50/70 text-emerald-900 font-extrabold whitespace-nowrap">
-                    مباحثه {course.title} (د)
-                  </th>
-                </React.Fragment>
-              ))}
-
-              {/* CORE TOTALS (In both ALL_SPLIT and AGGREGATED_TOTALS) */}
-              {(displayMode === 'ALL_SPLIT' || displayMode === 'AGGREGATED_TOTALS') && (
+              {/* CORE TOTALS (In AGGREGATED_TOTALS) */}
+              {displayMode === 'AGGREGATED_TOTALS' && (
                 <>
                   {cols.coreStudyMinutes && (
                     <th className="px-3 py-3.5 text-center bg-indigo-100/70 text-indigo-900 font-black whitespace-nowrap">
@@ -1134,37 +1171,43 @@ export default function PeriodViewTable({
                       </td>
                     )}
 
-                    {/* Register Warning Column */}
+                    {/* Direct Warning Toggle Column (no workflow approval; click again to delete) */}
                     {cols.warningNotice && (
                       <td className="px-3 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                         {isAnyExempt ? (
                           <span className="bg-purple-50 text-purple-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-purple-200 whitespace-nowrap">
-                            {isStudentIndividuallyExempt ? '🛡️ معاف موردی' : 'معاف از موظفی'}
+                            {isStudentIndividuallyExempt ? 'معاف موردی' : 'معاف از موظفی'}
                           </span>
+                        ) : wfItem ? (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleDirectWarning(student, warningStatus)}
+                            className="px-2.5 py-1 bg-emerald-50 hover:bg-rose-50 text-emerald-800 hover:text-rose-700 border border-emerald-300 hover:border-rose-300 text-[10.5px] font-black rounded-lg transition-all flex items-center gap-1 mx-auto cursor-pointer whitespace-nowrap group"
+                            title="کلیک مجدد برای حذف اخطار"
+                          >
+                            <Check size={12} className="text-emerald-600 group-hover:hidden" />
+                            <AlertCircle size={12} className="text-rose-600 hidden group-hover:inline" />
+                            <span className="group-hover:hidden">اخطار ثبت شد</span>
+                            <span className="hidden group-hover:inline">حذف اخطار</span>
+                          </button>
                         ) : warningStatus.hasWarning ? (
                           <div className="flex flex-col items-center gap-1">
                             <span className="text-[10px] font-bold text-rose-700 whitespace-nowrap leading-tight">
-                              {warningStatus.warningType === 'deficit_both' ? (
-                                `کسری ۲گانه (${warningStatus.coreDeficitMinutes}د اصلی | ${warningStatus.totalDeficitMinutes}د کل)`
-                              ) : warningStatus.warningType === 'deficit_core_only' ? (
-                                `کسری درس اصلی: ${warningStatus.coreDeficitMinutes}د`
-                              ) : (
-                                `کسری کل: ${warningStatus.totalDeficitMinutes}د`
-                              )}
+                              {warningStatus.isCoreDeficit && warningStatus.isTotalDeficit
+                                ? `کسری: ${warningStatus.coreDeficitMinutes}د اصلی / ${warningStatus.totalDeficitMinutes}د کل`
+                                : warningStatus.isCoreDeficit
+                                ? `کسری درس اصلی: ${warningStatus.coreDeficitMinutes}د`
+                                : `کسری کل: ${warningStatus.totalDeficitMinutes}د`}
                             </span>
-                            {!wfItem ? (
-                              <button
-                                type="button"
-                                onClick={() => handleRegisterWarning(student, warningStatus)}
-                                className="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-black rounded-lg transition-all shadow-2xs flex items-center gap-1 cursor-pointer"
-                                title="ثبت اخطار رسمی در جریان کار"
-                              >
-                                <AlertCircle size={11} />
-                                <span>ثبت اخطار</span>
-                              </button>
-                            ) : (
-                              <span className="text-[10px] font-bold text-slate-400">ثبت ارسالی</span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleToggleDirectWarning(student, warningStatus)}
+                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-black rounded-lg transition-all shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              title="ثبت مستقیم اخطار بدون نیاز به تایید"
+                            >
+                              <AlertCircle size={11} />
+                              <span>ثبت اخطار</span>
+                            </button>
                           </div>
                         ) : (
                           <span className="text-emerald-700 text-[11px] font-bold">تکمیل موظفی</span>
@@ -1172,68 +1215,8 @@ export default function PeriodViewTable({
                       </td>
                     )}
 
-                    {/* Warning Status Column */}
-                    {cols.warningStatus && (
-                      <td className="px-3 py-3.5 text-center">
-                        {wfItem ? (
-                          wfItem.status === 'approved' ? (
-                            <span className="bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black px-2.5 py-1 rounded-full shadow-2xs whitespace-nowrap">
-                              ثبت قطعی اخطار
-                            </span>
-                          ) : wfItem.status === 'rejected' ? (
-                            <span className="bg-slate-100 text-slate-600 border border-slate-300 text-[10px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap">
-                              رد اخطار
-                            </span>
-                          ) : (
-                            <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black px-2.5 py-1 rounded-full shadow-2xs whitespace-nowrap">
-                              در انتظار تایید
-                            </span>
-                          )
-                        ) : isAnyExempt ? (
-                          <span className="text-purple-600 text-[10px] font-bold">معاف</span>
-                        ) : warningStatus.hasWarning ? (
-                          <span className={cn("text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap", warningStatus.badgeClass)}>
-                            {warningStatus.shortBadge}
-                          </span>
-                        ) : warningStatus.isCommended ? (
-                          <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1">
-                            <Sparkles size={11} className="text-amber-500" />
-                            <span>تشویقی</span>
-                          </span>
-                        ) : (
-                          <span className="text-emerald-600 text-[10px] font-bold">فاقد اخطار</span>
-                        )}
-                      </td>
-                    )}
-
-                    {/* DETAILED COLUMNS: Each enrolled core course study and discussion */}
-                    {displayMode === 'ALL_SPLIT' && allEnrolledCourses.map(course => {
-                      const cb = log?.coursesBreakdown?.find(c => {
-                        if (c.courseId && course.id && String(c.courseId).trim() === String(course.id).trim()) return true;
-                        if (c.courseTitle && course.title) {
-                          const t1 = String(c.courseTitle).trim().toLowerCase();
-                          const t2 = String(course.title).trim().toLowerCase();
-                          return t1 === t2 || t1.includes(t2) || t2.includes(t1);
-                        }
-                        return false;
-                      });
-                      const sM = cb?.studyMinutes || 0;
-                      const dM = cb?.discussionMinutes || 0;
-
-                      return (
-                        <React.Fragment key={course.id}>
-                          <td className="px-3 py-3.5 text-center font-bold text-indigo-700 bg-indigo-50/20 border-r border-slate-100">
-                            {sM > 0 ? `${sM.toLocaleString('fa-IR')} د` : <span className="text-slate-300 font-normal">۰</span>}
-                          </td>
-                          <td className="px-3 py-3.5 text-center font-bold text-emerald-700 bg-emerald-50/20">
-                            {dM > 0 ? `${dM.toLocaleString('fa-IR')} د` : <span className="text-slate-300 font-normal">۰</span>}
-                          </td>
-                        </React.Fragment>
-                      );
-                    })}
-
-                    {/* CORE TOTALS (In both ALL_SPLIT and AGGREGATED_TOTALS) */}
-                    {(displayMode === 'ALL_SPLIT' || displayMode === 'AGGREGATED_TOTALS') && (
+                    {/* CORE TOTALS (In AGGREGATED_TOTALS) */}
+                    {displayMode === 'AGGREGATED_TOTALS' && (
                       <>
                         {cols.coreStudyMinutes && (
                           <td className="px-3 py-3.5 text-center font-bold text-indigo-800 bg-indigo-50/40">

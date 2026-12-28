@@ -6,8 +6,9 @@ import * as XLSX from 'xlsx';
 import { Student, StudyPeriod, PeriodicStudyLog, WorkflowItem } from '../../types';
 import { localDb } from '../../lib/localDb';
 import { cn, formatStudentDisplayName, compareStudentsByLastName, resolveStudentDisplayNameFromList } from '../../lib/utils';
+import { STANDARD_SYSTEM_GRADES, parseShamsiDateTime } from './studyUtils';
 
-const ALL_SYSTEM_GRADES = ['پایه ۷', 'پایه ۸', 'پایه ۹', 'پایه ۱۰'];
+const ALL_SYSTEM_GRADES = STANDARD_SYSTEM_GRADES;
 
 interface StudyEntryModalProps {
   isOpen: boolean;
@@ -32,13 +33,17 @@ export default function StudyEntryModal({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [deadlineDate, setDeadlineDate] = useState('');
+  const [autoOpenDate, setAutoOpenDate] = useState('');
+  const [autoOpenTime, setAutoOpenTime] = useState('');
+  const [autoCloseDate, setAutoCloseDate] = useState('');
+  const [autoCloseTime, setAutoCloseTime] = useState('');
   const [isClosed, setIsClosed] = useState(false);
   const [mandatoryHours, setMandatoryHours] = useState<number>(1200); // کل موظفی به دقیقه
   const [mandatoryCoreMinutes, setMandatoryCoreMinutes] = useState<number>(900); // حداقل موظفی دروس اصلی به دقیقه
   const [isSavingPeriod, setIsSavingPeriod] = useState(false);
   const savingLockRef = useRef(false);
 
-  // Target grades for the period (default: all 4 grades)
+  // Target grades for the period (default: all grades 7..11)
   const [targetGrades, setTargetGrades] = useState<string[]>(ALL_SYSTEM_GRADES);
 
   // Auto warning rule
@@ -108,6 +113,10 @@ export default function StudyEntryModal({
       setStartDate(editingPeriod.startDate || '');
       setEndDate(editingPeriod.endDate || '');
       setDeadlineDate(editingPeriod.deadlineDate || '');
+      setAutoOpenDate(editingPeriod.autoOpenDate || '');
+      setAutoOpenTime(editingPeriod.autoOpenTime || '');
+      setAutoCloseDate(editingPeriod.autoCloseDate || editingPeriod.deadlineDate || '');
+      setAutoCloseTime(editingPeriod.autoCloseTime || '');
       setIsClosed(editingPeriod.isClosed || false);
       const totMins = editingPeriod.mandatoryMinutes ? editingPeriod.mandatoryMinutes : Math.round((editingPeriod.mandatoryHours || 0) * 60);
       setMandatoryHours(totMins);
@@ -133,6 +142,10 @@ export default function StudyEntryModal({
       setStartDate('');
       setEndDate('');
       setDeadlineDate('');
+      setAutoOpenDate('');
+      setAutoOpenTime('');
+      setAutoCloseDate('');
+      setAutoCloseTime('');
       setIsClosed(false);
       setMandatoryHours(1200);
       setMandatoryCoreMinutes(900);
@@ -666,17 +679,34 @@ export default function StudyEntryModal({
         } catch {}
       }
 
+      const effectiveCloseDate = (autoCloseDate || deadlineDate || '').trim();
+      const effectiveOpenDate = (autoOpenDate || '').trim();
+      const openAtDt = parseShamsiDateTime(effectiveOpenDate, autoOpenTime, false);
+      const isFutureScheduledOpen = Boolean(openAtDt && Date.now() < openAtDt.getTime());
+      const closeAtDt = parseShamsiDateTime(effectiveCloseDate, autoCloseTime, true);
+      const isAlreadyPastClose = Boolean(closeAtDt && Date.now() > closeAtDt.getTime());
+
+      const schedulePayload = {
+        deadlineDate: effectiveCloseDate,
+        autoOpenDate: effectiveOpenDate,
+        autoOpenTime: autoOpenTime.trim(),
+        autoCloseDate: effectiveCloseDate,
+        autoCloseTime: autoCloseTime.trim(),
+        isClosed: Boolean(isClosed),
+        status: isClosed ? 'closed' : (isFutureScheduledOpen ? 'scheduled' : (isAlreadyPastClose ? 'closed' : 'open')),
+        isActive: !isClosed,
+        // Never force manuallyOpened=true when scheduling an auto-open or auto-close window
+        manuallyOpened: (!isClosed && !isFutureScheduledOpen && !effectiveCloseDate) ? true : false,
+        manualOpenedAt: (!isClosed && !isFutureScheduledOpen && !effectiveCloseDate) ? new Date().toISOString() : ''
+      };
+
       if (existingMatchedPeriod) {
         effectivePeriodId = existingMatchedPeriod.id;
         await localDb.updateDoc('study_periods', existingMatchedPeriod.id, {
           title: finalTitle,
           startDate: finalStartDate,
           endDate: finalEndDate,
-          deadlineDate: deadlineDate || '',
-          isClosed: Boolean(isClosed),
-          status: isClosed ? 'closed' : 'open',
-          isActive: !isClosed,
-          manuallyOpened: !isClosed,
+          ...schedulePayload,
           mandatoryHours: mandatoryInHours,
           mandatoryMinutes: finalMandatoryHours,
           mandatoryCoreMinutes: finalCoreMinutes,
@@ -689,11 +719,7 @@ export default function StudyEntryModal({
           title: finalTitle,
           startDate: finalStartDate,
           endDate: finalEndDate,
-          deadlineDate: deadlineDate || '',
-          isClosed: Boolean(isClosed),
-          status: isClosed ? 'closed' : 'open',
-          isActive: !isClosed,
-          manuallyOpened: !isClosed,
+          ...schedulePayload,
           mandatoryHours: mandatoryInHours,
           mandatoryMinutes: finalMandatoryHours,
           mandatoryCoreMinutes: finalCoreMinutes,
@@ -969,17 +995,76 @@ export default function StudyEntryModal({
                 </span>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-slate-600">مهلت ثبت توسط طلاب (ددلاین خودکار)</label>
-                <ShamsiDatePicker
-                  value={deadlineDate}
-                  onChange={(val) => setDeadlineDate(val)}
-                  placeholder="اختیاری - تاریخ انقضا"
-                />
+              {/* Automated Open & Close Schedule (Pre-scheduling & Auto-lock for ALL users) */}
+              <div className="md:col-span-4 grid grid-cols-1 md:grid-cols-2 gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+                <div className="space-y-2.5 p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/70">
+                  <div>
+                    <label className="text-xs font-black text-emerald-900 flex items-center gap-1.5">
+                      <Clock size={14} className="text-emerald-600" />
+                      <span>زمان باز شدن خودکار دوره (اختیاری - تعریف از قبل)</span>
+                    </label>
+                    <p className="text-[10.5px] text-emerald-800/80 font-medium mt-0.5">
+                      تا قبل از این تاریخ و ساعت، دوره برای طلاب قفل است و در زمان مقرر خودکار باز می‌شود.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <span className="text-[10.5px] font-bold text-slate-600 block">تاریخ باز شدن</span>
+                      <ShamsiDatePicker
+                        value={autoOpenDate}
+                        onChange={(val) => setAutoOpenDate(val)}
+                        placeholder="مثلاً 1405/10/10"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[10.5px] font-bold text-slate-600 block">ساعت باز شدن</span>
+                      <input
+                        type="time"
+                        value={autoOpenTime}
+                        onChange={(e) => setAutoOpenTime(e.target.value)}
+                        className="w-full px-3 py-2.5 bg-white border border-emerald-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold text-slate-800 text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 p-3 rounded-xl bg-rose-50/50 border border-rose-200/70">
+                  <div>
+                    <label className="text-xs font-black text-rose-900 flex items-center gap-1.5">
+                      <Clock size={14} className="text-rose-600" />
+                      <span>زمان قفل و بسته شدن خودکار برای همه کاربران (اختیاری)</span>
+                    </label>
+                    <p className="text-[10.5px] text-rose-800/80 font-medium mt-0.5">
+                      در این تاریخ و ساعت، دوره برای همه کاربران به طور خودکار قفل می‌شود و امکان ثبت ندارد.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <span className="text-[10.5px] font-bold text-slate-600 block">تاریخ قفل خودکار</span>
+                      <ShamsiDatePicker
+                        value={autoCloseDate}
+                        onChange={(val) => {
+                          setAutoCloseDate(val);
+                          setDeadlineDate(val);
+                        }}
+                        placeholder="مثلاً 1405/10/17"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[10.5px] font-bold text-slate-600 block">ساعت قفل خودکار</span>
+                      <input
+                        type="time"
+                        value={autoCloseTime}
+                        onChange={(e) => setAutoCloseTime(e.target.value)}
+                        className="w-full px-3 py-2.5 bg-white border border-rose-200 rounded-xl outline-none focus:ring-2 focus:ring-rose-500 font-mono font-bold text-slate-800 text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div className="space-y-1.5 flex flex-col justify-end">
-                <label className="text-xs font-black text-slate-600 mb-1">وضعیت دسترسی ثبت برای طلاب</label>
+              <div className="md:col-span-4 space-y-1.5 flex flex-col justify-end">
+                <label className="text-xs font-black text-slate-600 mb-1">وضعیت قفل دستی دوره</label>
                 <button
                   type="button"
                   onClick={() => setIsClosed(!isClosed)}
@@ -991,7 +1076,7 @@ export default function StudyEntryModal({
                   )}
                 >
                   <span className={cn("w-2.5 h-2.5 rounded-full", isClosed ? "bg-rose-600" : "bg-emerald-600")} />
-                  <span>{isClosed ? '🔒 بسته شده (غیرفعال برای طلاب)' : '🟢 باز (امکان ثبت و ویرایش)'}</span>
+                  <span>{isClosed ? 'بسته شده دستی (غیرفعال برای همه کاربران)' : 'فعال (بر اساس زمان‌بندی یا باز فوری)'}</span>
                 </button>
               </div>
 
@@ -1031,7 +1116,7 @@ export default function StudyEntryModal({
                     )}
                   </button>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                   {ALL_SYSTEM_GRADES.map((grade) => {
                     const isSelected = targetGrades.includes(grade);
                     return (

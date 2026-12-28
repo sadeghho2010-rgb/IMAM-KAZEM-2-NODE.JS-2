@@ -16,7 +16,7 @@ export interface LogMetric {
   coursesBreakdown: CourseStudyDetail[];
 }
 
-export const STANDARD_SYSTEM_GRADES = ['پایه ۷', 'پایه ۸', 'پایه ۹', 'پایه ۱۰'];
+export const STANDARD_SYSTEM_GRADES = ['پایه ۷', 'پایه ۸', 'پایه ۹', 'پایه ۱۰', 'پایه ۱۱'];
 
 export function normalizeGradeLabel(rawGrade?: string | null): string {
   if (!rawGrade) return '';
@@ -24,6 +24,7 @@ export function normalizeGradeLabel(rawGrade?: string | null): string {
   if (!trimmed) return '';
   if (trimmed === 'همه پایه‌ها' || trimmed === 'همه') return trimmed;
   const eng = toEnglishDigits(trimmed);
+  if (eng.includes('11')) return 'پایه ۱۱';
   if (eng.includes('10')) return 'پایه ۱۰';
   if (eng.includes('7')) return 'پایه ۷';
   if (eng.includes('8')) return 'پایه ۸';
@@ -52,8 +53,91 @@ export function getAllSystemGrades(students?: Student[]): string[] {
   });
 }
 
-export function isPeriodClosed(period?: StudyPeriod | null): boolean {
-  if (!period) return false;
+export function parseShamsiDateTime(
+  dateRaw?: string | null,
+  timeRaw?: string | null,
+  defaultEndOfDay: boolean = false
+): Date | null {
+  if (!dateRaw || !String(dateRaw).trim()) return null;
+  try {
+    const dStr = toEnglishDigits(String(dateRaw)).trim();
+    let dt: Date | null = null;
+    if (dStr.includes('/') || dStr.includes('-')) {
+      const normalized = dStr.replace(/-/g, '/');
+      const parts = normalized.split('/');
+      if (parts.length === 3 && parseInt(parts[0], 10) < 1700) {
+        dt = shamsiToDate(normalized);
+      } else {
+        dt = new Date(dStr);
+      }
+    } else {
+      dt = new Date(dStr);
+    }
+    if (!dt || isNaN(dt.getTime())) return null;
+
+    const tStr = timeRaw ? toEnglishDigits(String(timeRaw)).trim() : '';
+    if (tStr && /^\d{1,2}:\d{2}/.test(tStr)) {
+      const [hh, mm] = tStr.split(':').map(n => parseInt(n, 10));
+      if (!isNaN(hh) && !isNaN(mm) && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+        dt.setHours(hh, mm, defaultEndOfDay ? 59 : 0, defaultEndOfDay ? 999 : 0);
+        return dt;
+      }
+    }
+
+    if (defaultEndOfDay) {
+      dt.setHours(23, 59, 59, 999);
+    } else {
+      dt.setHours(0, 0, 0, 0);
+    }
+    return dt;
+  } catch {
+    return null;
+  }
+}
+
+export interface PeriodScheduleStatus {
+  isClosed: boolean;
+  isManualClosed: boolean;
+  isAutoClosed: boolean;
+  isScheduledFuture: boolean;
+  openAt: Date | null;
+  closeAt: Date | null;
+  openLabel: string;
+  closeLabel: string;
+}
+
+export function getPeriodScheduleStatus(
+  period?: StudyPeriod | null,
+  now: Date = new Date()
+): PeriodScheduleStatus {
+  if (!period) {
+    return {
+      isClosed: false,
+      isManualClosed: false,
+      isAutoClosed: false,
+      isScheduledFuture: false,
+      openAt: null,
+      closeAt: null,
+      openLabel: '',
+      closeLabel: ''
+    };
+  }
+
+  const openDateRaw = period.autoOpenDate || '';
+  const openTimeRaw = period.autoOpenTime || '';
+  const closeDateRaw = period.autoCloseDate || period.deadlineDate || '';
+  const closeTimeRaw = period.autoCloseTime || '';
+
+  const openAt = parseShamsiDateTime(openDateRaw, openTimeRaw, false);
+  const closeAt = parseShamsiDateTime(closeDateRaw, closeTimeRaw, true);
+
+  const openLabel = openDateRaw
+    ? `${openDateRaw}${openTimeRaw ? ` ساعت ${openTimeRaw}` : ' ساعت 00:00'}`
+    : '';
+  const closeLabel = closeDateRaw
+    ? `${closeDateRaw}${closeTimeRaw ? ` ساعت ${closeTimeRaw}` : ' ساعت 23:59'}`
+    : '';
+
   if (
     period.isClosed === true ||
     (period as any).isClosed === 'true' ||
@@ -62,35 +146,70 @@ export function isPeriodClosed(period?: StudyPeriod | null): boolean {
     (period as any).status === 'inactive' ||
     (period as any).status === 'locked'
   ) {
-    return true;
+    return {
+      isClosed: true,
+      isManualClosed: true,
+      isAutoClosed: false,
+      isScheduledFuture: false,
+      openAt,
+      closeAt,
+      openLabel,
+      closeLabel
+    };
   }
-  if ((period as any).manuallyOpened === true && period.isClosed === false) {
-    return false;
-  }
-  if (period.deadlineDate) {
-    try {
-      const dStr = toEnglishDigits(period.deadlineDate).trim();
-      const now = new Date();
-      let deadline: Date | null = null;
-      if (dStr.includes('/') || dStr.includes('-')) {
-        const parts = dStr.replace(/-/g, '/').split('/');
-        if (parts.length === 3 && parseInt(parts[0], 10) < 1700) {
-          deadline = shamsiToDate(dStr);
-          deadline.setHours(23, 59, 59, 999);
-        } else {
-          deadline = new Date(dStr);
-        }
-      } else {
-        deadline = new Date(dStr);
-      }
-      if (deadline && !isNaN(deadline.getTime())) {
-        return now.getTime() > deadline.getTime();
-      }
-    } catch {
-      // fallback
+
+  const manualOpenedAtMs = period.manualOpenedAt ? new Date(period.manualOpenedAt).getTime() : 0;
+
+  // Auto-close enforcement: locks automatically for ALL users once closeAt passes
+  // unless an administrator explicitly clicked "Reopen" AFTER closeAt.
+  if (closeAt && now.getTime() > closeAt.getTime()) {
+    const reopenedAfterClose = period.manuallyOpened === true && manualOpenedAtMs > closeAt.getTime();
+    if (!reopenedAfterClose) {
+      return {
+        isClosed: true,
+        isManualClosed: false,
+        isAutoClosed: true,
+        isScheduledFuture: false,
+        openAt,
+        closeAt,
+        openLabel,
+        closeLabel
+      };
     }
   }
-  return false;
+
+  // Auto-open enforcement: keeps pre-scheduled periods locked until openAt arrives
+  // unless an administrator explicitly clicked "Open Now" after scheduling.
+  if (openAt && now.getTime() < openAt.getTime()) {
+    const reopenedBeforeOpen = period.manuallyOpened === true && manualOpenedAtMs > 0;
+    if (!reopenedBeforeOpen) {
+      return {
+        isClosed: true,
+        isManualClosed: false,
+        isAutoClosed: false,
+        isScheduledFuture: true,
+        openAt,
+        closeAt,
+        openLabel,
+        closeLabel
+      };
+    }
+  }
+
+  return {
+    isClosed: false,
+    isManualClosed: false,
+    isAutoClosed: false,
+    isScheduledFuture: false,
+    openAt,
+    closeAt,
+    openLabel,
+    closeLabel
+  };
+}
+
+export function isPeriodClosed(period?: StudyPeriod | null): boolean {
+  return getPeriodScheduleStatus(period).isClosed;
 }
 
 export function isStudentExempt(period?: StudyPeriod | null, student?: Student | null, log?: PeriodicStudyLog | null): boolean {
@@ -218,6 +337,7 @@ export function getStudyWarningStatus(
   const coreSurplus = Math.max(0, coreMins - mandatoryCore);
   const totalSurplus = Math.max(0, totalMins - mandatoryTotal);
 
+  // No dual warning — a student either qualifies for a warning or does not
   if (isCoreDeficit && isTotalDeficit) {
     return {
       isExempt: false,
@@ -225,9 +345,9 @@ export function getStudyWarningStatus(
       isCoreDeficit: true,
       isTotalDeficit: true,
       isCommended: false,
-      warningType: 'deficit_both',
-      statusLabel: `اخطار دوگانه (کسری دروس اصلی ${coreDeficit}د و کسری کل ${totalDeficit}د)`,
-      shortBadge: '🔴⚠️ اخطار دوگانه',
+      warningType: 'deficit_total_only',
+      statusLabel: `مشمول اخطار (کسری دروس اصلی ${coreDeficit}د و کسری کل ${totalDeficit}د)`,
+      shortBadge: 'مشمول اخطار',
       badgeClass: 'bg-rose-100 text-rose-900 border-rose-300 font-black',
       coreDeficitMinutes: coreDeficit,
       totalDeficitMinutes: totalDeficit,

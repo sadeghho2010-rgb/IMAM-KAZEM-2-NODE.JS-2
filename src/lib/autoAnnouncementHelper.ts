@@ -83,31 +83,50 @@ export function isStudyPeriodCurrentlyOpen(period?: Partial<StudyPeriod> | null)
   ) {
     return false;
   }
-  if ((period as any).manuallyOpened === true && period.isClosed === false) {
-    return true;
-  }
-  if (period.deadlineDate) {
+
+  const parseDT = (dateRaw?: string, timeRaw?: string, endOfDay = false): Date | null => {
+    if (!dateRaw || !String(dateRaw).trim()) return null;
     try {
-      const dStr = toEnglishDigits(String(period.deadlineDate)).trim();
-      const now = new Date();
-      let deadline: Date | null = null;
+      const dStr = toEnglishDigits(String(dateRaw)).trim();
+      let dt: Date | null = null;
       if (dStr.includes('/') || dStr.includes('-')) {
-        const parts = dStr.replace(/-/g, '/').split('/');
+        const norm = dStr.replace(/-/g, '/');
+        const parts = norm.split('/');
         if (parts.length === 3 && parseInt(parts[0], 10) < 1700) {
-          deadline = shamsiToDate(dStr);
-          deadline.setHours(23, 59, 59, 999);
+          dt = shamsiToDate(norm);
         } else {
-          deadline = new Date(dStr);
+          dt = new Date(dStr);
         }
       } else {
-        deadline = new Date(dStr);
+        dt = new Date(dStr);
       }
-      if (deadline && !isNaN(deadline.getTime())) {
-        return now.getTime() <= deadline.getTime();
+      if (!dt || isNaN(dt.getTime())) return null;
+      if (timeRaw && /^\d{1,2}:\d{2}/.test(toEnglishDigits(String(timeRaw)).trim())) {
+        const [hh, mm] = toEnglishDigits(String(timeRaw)).trim().split(':').map(n => parseInt(n, 10));
+        if (!isNaN(hh) && !isNaN(mm)) {
+          dt.setHours(hh, mm, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
+          return dt;
+        }
       }
+      if (endOfDay) dt.setHours(23, 59, 59, 999);
+      else dt.setHours(0, 0, 0, 0);
+      return dt;
     } catch {
-      return true;
+      return null;
     }
+  };
+
+  const now = new Date();
+  const manualOpenedAtMs = period.manualOpenedAt ? new Date(period.manualOpenedAt).getTime() : 0;
+  const closeAt = parseDT(period.autoCloseDate || period.deadlineDate, period.autoCloseTime, true);
+  if (closeAt && now.getTime() > closeAt.getTime()) {
+    const reopenedAfterClose = (period as any).manuallyOpened === true && manualOpenedAtMs > closeAt.getTime();
+    if (!reopenedAfterClose) return false;
+  }
+  const openAt = parseDT(period.autoOpenDate, period.autoOpenTime, false);
+  if (openAt && now.getTime() < openAt.getTime()) {
+    const reopenedBeforeOpen = (period as any).manuallyOpened === true && manualOpenedAtMs > 0;
+    if (!reopenedBeforeOpen) return false;
   }
   return true;
 }

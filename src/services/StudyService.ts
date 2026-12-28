@@ -13,6 +13,7 @@ import { logServerAudit } from '../lib/serverAuth';
 import { logger } from '../lib/logger';
 import { StudyPeriod, PeriodicStudyLog } from '../types';
 import { isSameGrade } from '../lib/utils';
+import { shamsiToDate } from '../lib/jalali';
 
 export const StudyPeriodSchema = z.object({
   id: z.string().optional(),
@@ -21,8 +22,14 @@ export const StudyPeriodSchema = z.object({
   endDate: z.string().min(1, 'تاریخ پایان دوره الزامی است.'),
   mandatoryHours: z.number().positive('ساعت موظفی مطالعه باید یک عدد مثبت باشد.').default(40),
   deadlineDate: z.string().optional(),
+  autoOpenDate: z.string().optional(),
+  autoOpenTime: z.string().optional(),
+  autoCloseDate: z.string().optional(),
+  autoCloseTime: z.string().optional(),
   isClosed: z.boolean().default(false),
   closedManually: z.boolean().optional(),
+  manuallyOpened: z.boolean().optional(),
+  manualOpenedAt: z.string().optional(),
   targetGrades: z.array(z.string()).optional(),
   exemptGrades: z.array(z.string()).optional(),
   exemptStudentIds: z.array(z.string()).optional(),
@@ -91,9 +98,15 @@ export class StudyService {
       startDate: validData.startDate,
       endDate: validData.endDate,
       mandatoryHours: validData.mandatoryHours,
-      deadlineDate: validData.deadlineDate,
+      deadlineDate: validData.deadlineDate || validData.autoCloseDate || '',
+      autoOpenDate: validData.autoOpenDate || '',
+      autoOpenTime: validData.autoOpenTime || '',
+      autoCloseDate: validData.autoCloseDate || '',
+      autoCloseTime: validData.autoCloseTime || '',
       isClosed: validData.isClosed,
       closedManually: validData.closedManually,
+      manuallyOpened: validData.manuallyOpened,
+      manualOpenedAt: validData.manualOpenedAt,
       targetGrades: validData.targetGrades || [],
       exemptGrades: validData.exemptGrades || [],
       exemptStudentIds: validData.exemptStudentIds || [],
@@ -136,6 +149,66 @@ export class StudyService {
 
     const valid = parsed.data;
     const isStudent = isStudentLevelUser(callerUser);
+
+    // Enforce period schedule (auto-open & auto-close) for ALL users
+    try {
+      const targetPeriod = await getRawExistingDocById('study_periods', valid.periodId);
+      if (targetPeriod) {
+        const parseDateTime = (dRaw?: string, tRaw?: string, endOfDay = false): Date | null => {
+          if (!dRaw || !String(dRaw).trim()) return null;
+          const eng = String(dRaw).trim()
+            .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+            .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+            .replace(/-/g, '/');
+          const parts = eng.split('/');
+          let dt: Date | null = null;
+          if (parts.length === 3 && parseInt(parts[0], 10) < 1700) {
+            dt = shamsiToDate(eng);
+          } else {
+            dt = new Date(eng);
+          }
+          if (!dt || isNaN(dt.getTime())) return null;
+          if (tRaw && /^\d{1,2}:\d{2}/.test(String(tRaw).trim())) {
+            const engT = String(tRaw).trim()
+              .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+              .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+            const [hh, mm] = engT.split(':').map(n => parseInt(n, 10));
+            if (!isNaN(hh) && !isNaN(mm)) {
+              dt.setHours(hh, mm, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
+              return dt;
+            }
+          }
+          if (endOfDay) dt.setHours(23, 59, 59, 999);
+          else dt.setHours(0, 0, 0, 0);
+          return dt;
+        };
+
+        const now = new Date();
+        const manualOpenedAtMs = targetPeriod.manualOpenedAt ? new Date(targetPeriod.manualOpenedAt).getTime() : 0;
+        const closeDateRaw = targetPeriod.autoCloseDate || targetPeriod.deadlineDate;
+        const closeAt = parseDateTime(closeDateRaw, targetPeriod.autoCloseTime, true);
+        const openAt = parseDateTime(targetPeriod.autoOpenDate, targetPeriod.autoOpenTime, false);
+
+        if (targetPeriod.isClosed === true || targetPeriod.status === 'closed' || targetPeriod.status === 'locked') {
+          throw new AppError('این دوره مطالعاتی بسته شده است و امکان ثبت مطالعه برای آن وجود ندارد.', { statusCode: 403 });
+        }
+        if (closeAt && now.getTime() > closeAt.getTime()) {
+          const reopenedAfterClose = targetPeriod.manuallyOpened === true && manualOpenedAtMs > closeAt.getTime();
+          if (!reopenedAfterClose) {
+            throw new AppError('مهلت ثبت این دوره مطالعاتی به پایان رسیده و به صورت خودکار قفل شده است.', { statusCode: 403 });
+          }
+        }
+        if (openAt && now.getTime() < openAt.getTime()) {
+          const reopenedBeforeOpen = targetPeriod.manuallyOpened === true && manualOpenedAtMs > 0;
+          if (!reopenedBeforeOpen) {
+            throw new AppError('زمان باز شدن این دوره مطالعاتی هنوز فرا نرسیده است.', { statusCode: 403 });
+          }
+        }
+      }
+    } catch (lockErr) {
+      if (lockErr instanceof AppError) throw lockErr;
+    }
+
     const identity = isStudent ? await resolveAuthoritativeStudentIdentity(callerUser) : null;
 
     const effectiveStudentId = isStudent && identity?.studentId ? identity.studentId : valid.studentId;

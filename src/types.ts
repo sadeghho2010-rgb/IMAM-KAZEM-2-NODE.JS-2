@@ -791,8 +791,14 @@ export interface StudyPeriod {
   mandatoryCoreMinutes?: number; // حداقل موظفی دروس اصلی (مجموع مطالعه و مباحثه، مثلاً ۹۰۰ دقیقه)
   freeStudyRuleText?: string; // قوانین و توضیحات مطالعه آزاد
   deadlineDate?: string;
+  autoOpenDate?: string; // تاریخ باز شدن خودکار دوره (شمسی)
+  autoOpenTime?: string; // ساعت باز شدن خودکار دوره (مثلاً 08:00)
+  autoCloseDate?: string; // تاریخ قفل و بسته شدن خودکار دوره برای همه کاربران (شمسی)
+  autoCloseTime?: string; // ساعت قفل و بسته شدن خودکار دوره (مثلاً 23:59)
   isClosed?: boolean;
   closedManually?: boolean;
+  manuallyOpened?: boolean;
+  manualOpenedAt?: string;
   status?: 'active' | 'closed' | 'deleted' | 'inactive' | 'locked' | string;
   isActive?: boolean;
   isDeleted?: boolean;
