@@ -51,7 +51,9 @@ import {
   TrendingUp,
   Lock,
   Loader2,
-  Settings
+  Settings,
+  Rows3,
+  ArrowUpLeft
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { cn, getProgramDays, matchesGradeFilter, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
@@ -151,8 +153,10 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
   const [isStudentSelfReportingOpen, setIsStudentSelfReportingOpen] = useState<boolean>(false);
   const [isQuickAttendanceOpen, setIsQuickAttendanceOpen] = useState<boolean>(false);
   const [isCompactView, setIsCompactView] = useState<boolean>(() => {
-    return localStorage.getItem('attendance_compact_view') === 'true';
+    const saved = localStorage.getItem('attendance_compact_view_v2');
+    return saved === null ? true : saved === 'true';
   });
+  const [copiedRepKey, setCopiedRepKey] = useState<string | null>(null);
 
   // Quick Class Status Card Change Modal
   const [quickStatusModal, setQuickStatusModal] = useState<{ prog: any; initialMode?: string } | null>(null);
@@ -515,6 +519,165 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
     }
 
     return 'بدون نماینده';
+  };
+
+  // Helper to resolve representative display name & mobile phone number for one-click copy
+  const getProgramRepInfo = (p: any): { name: string; phone: string } => {
+    const fallbackName = getProgramRepName(p);
+    if (!p) return { name: fallbackName, phone: '' };
+
+    const pickStudentPhone = (st: any): string => {
+      if (!st) return '';
+      return String(st.phoneNumber || st.mobile || st.phone || st.fatherMobile || st.fatherPhone || '').trim();
+    };
+    const pickUserPhone = (usr: any): string => {
+      if (!usr) return '';
+      return String(usr.phoneNumber || usr.mobile || usr.phone || '').trim();
+    };
+    const formatStName = (st: any): string => {
+      if (!st) return '';
+      return formatStudentDisplayName(st) || st.name || '';
+    };
+
+    const repIds: string[] = [];
+    if (Array.isArray(p.representativeStudentIds)) {
+      p.representativeStudentIds.forEach((id: any) => id && repIds.push(String(id).trim()));
+    }
+    if (p.representativeStudentId) repIds.push(String(p.representativeStudentId).trim());
+    if (p.representativeId) repIds.push(String(p.representativeId).trim());
+    if (p.representative && typeof p.representative === 'string' && p.representative.trim()) {
+      repIds.push(p.representative.trim());
+    }
+
+    for (const sid of repIds) {
+      const st = students.find(s =>
+        String(s.id) === sid ||
+        String(s.studentCode) === sid ||
+        String(s.nationalId) === sid ||
+        String(s.name || '').trim() === sid
+      );
+      if (st) {
+        const linkedUsr = users.find(u => String(u.studentId) === String(st.id) || (st.nationalId && String(u.username) === String(st.nationalId)));
+        return {
+          name: formatStName(st) || fallbackName,
+          phone: pickStudentPhone(st) || pickUserPhone(linkedUsr)
+        };
+      }
+      const usr = users.find(u =>
+        String(u.id) === sid ||
+        String(u.studentId) === sid ||
+        String(u.username) === sid ||
+        String(u.fullName || u.name || '').trim() === sid
+      );
+      if (usr) {
+        const linkedSt = students.find(s => String(s.id) === String(usr.studentId) || (usr.username && String(s.nationalId) === String(usr.username)));
+        return {
+          name: (linkedSt ? formatStName(linkedSt) : (usr.fullName || usr.name)) || fallbackName,
+          phone: pickUserPhone(usr) || pickStudentPhone(linkedSt)
+        };
+      }
+    }
+
+    // Check users assigned to this program
+    const userRep = users.find(u =>
+      u.managedClassId === p.id ||
+      (Array.isArray(u.representativeProgramIds) && u.representativeProgramIds.includes(p.id)) ||
+      (u as any).classId === p.id
+    );
+    if (userRep) {
+      const st = students.find(s => String(s.id) === String(userRep.studentId || userRep.id) || (userRep.username && s.nationalId === userRep.username));
+      return {
+        name: (st ? formatStName(st) : (userRep.fullName || userRep.name || userRep.username)) || fallbackName,
+        phone: pickStudentPhone(st) || pickUserPhone(userRep)
+      };
+    }
+
+    // Check students assigned to this program
+    const studentRep = students.find(s =>
+      (s as any).managedClassId === p.id ||
+      (Array.isArray((s as any).representativeProgramIds) && (s as any).representativeProgramIds.includes(p.id))
+    );
+    if (studentRep) {
+      return {
+        name: formatStName(studentRep) || fallbackName,
+        phone: pickStudentPhone(studentRep)
+      };
+    }
+
+    // Match by resolved name string against students/users
+    if (fallbackName && fallbackName !== 'بدون نماینده' && fallbackName !== 'تعیین نشده') {
+      const firstToken = fallbackName.split('،')[0].trim();
+      const matchedSt = students.find(s =>
+        String(s.name || '').trim() === firstToken ||
+        formatStName(s).trim() === firstToken
+      );
+      if (matchedSt) {
+        const linkedUsr = users.find(u => String(u.studentId) === String(matchedSt.id) || (matchedSt.nationalId && String(u.username) === String(matchedSt.nationalId)));
+        return {
+          name: formatStName(matchedSt) || fallbackName,
+          phone: pickStudentPhone(matchedSt) || pickUserPhone(linkedUsr)
+        };
+      }
+      const matchedUsr = users.find(u =>
+        String(u.fullName || u.name || '').trim() === firstToken
+      );
+      if (matchedUsr) {
+        return {
+          name: fallbackName,
+          phone: pickUserPhone(matchedUsr)
+        };
+      }
+    }
+
+    // Grade-level representative fallback
+    if (p.grade) {
+      const gradeRep = users.find(u =>
+        (u.role === 'class_representative' || u.roleTitle?.includes('نماینده') || (u as any).isRepresentative) &&
+        (u.grade === p.grade || u.gradeLabel === p.grade)
+      );
+      if (gradeRep) {
+        const st = students.find(s => String(s.id) === String(gradeRep.studentId || gradeRep.id) || (gradeRep.username && s.nationalId === gradeRep.username));
+        return {
+          name: (st ? formatStName(st) : (gradeRep.fullName || gradeRep.name)) || fallbackName,
+          phone: pickStudentPhone(st) || pickUserPhone(gradeRep)
+        };
+      }
+    }
+
+    return { name: fallbackName, phone: '' };
+  };
+
+  const handleCopyRepPhone = (prog: any, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const { name, phone } = getProgramRepInfo(prog);
+    if (!phone) {
+      showToast(name === 'بدون نماینده' || name === 'تعیین نشده' ? 'نماینده‌ای برای این کلاس ثبت نشده است.' : `شماره همراهی برای «${name}» ثبت نشده است.`);
+      return;
+    }
+
+    const doCopy = async () => {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(phone);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = phone;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        setCopiedRepKey(prog.id);
+        setTimeout(() => setCopiedRepKey(prev => (prev === prog.id ? null : prev)), 1800);
+        showToast(`شماره همراه ${name} (${phone}) کپی شد.`);
+      } catch {
+        showToast(`امکان کپی خودکار نبود — شماره: ${phone}`);
+      }
+    };
+    void doCopy();
   };
 
   const initialLoadDoneRef = React.useRef(false);
@@ -3046,71 +3209,59 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
         </div>
       ) : (
       <div className={cn(
-        "rounded-3xl border transition-all -mt-2 sm:-mt-4 overflow-hidden",
+        "rounded-2xl border transition-all -mt-2 sm:-mt-3 overflow-hidden",
         isOrdinaryStudent
           ? "bg-gradient-to-l from-slate-950 via-indigo-950 to-slate-900 text-white border-indigo-500/25 shadow-lg shadow-indigo-950/20 p-4 sm:p-5"
-          : "bg-white text-slate-900 border-slate-200/90 shadow-[0_6px_28px_-14px_rgba(15,23,42,0.12)]"
+          : "bg-white text-slate-900 border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
       )}>
-        {/* Tier 1: Brand Title + Primary Actions + Special Redesigned Settings Button */}
+        {/* Band 1: Clean Architectural Header + Precision Settings Control */}
         <div className={cn(
-          "flex flex-col md:flex-row md:items-center justify-between gap-4",
-          !isOrdinaryStudent && "px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5"
+          "flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+          !isOrdinaryStudent && "px-5 sm:px-6 py-4"
         )}>
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className={cn(
-              "w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border shadow-xs",
-              isOrdinaryStudent
-                ? "bg-white/10 text-amber-300 border-white/15"
-                : "bg-gradient-to-br from-slate-900 to-indigo-900 text-white border-slate-800 shadow-slate-900/15"
-            )}>
-              <CheckSquare size={20} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className={cn("text-base sm:text-lg font-black tracking-tight", isOrdinaryStudent ? "text-white" : "text-slate-950")}>
+                {isRepresentative ? 'ثبت حضور و غیاب کلاس' : isOrdinaryStudent ? 'کارنامه حضور و غیاب من' : 'حضور و غیاب و پایش کلاس‌ها'}
+              </h1>
+              {isRepresentative && (
+                <span className="text-[11px] font-bold text-emerald-700">
+                  · پنل نماینده کلاس
+                </span>
+              )}
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h1 className={cn("text-sm sm:text-base font-black tracking-tight", isOrdinaryStudent ? "text-white" : "text-slate-900")}>
-                  {isRepresentative ? 'ثبت حضور و غیاب کلاس' : isOrdinaryStudent ? 'کارنامه حضور و غیاب من' : 'سامانه حضور و غیاب و آمار کلاس‌ها'}
-                </h1>
-                {isRepresentative && (
-                  <span className="text-[11px] font-bold text-emerald-700">
-                    · پنل نماینده کلاس
-                  </span>
-                )}
-              </div>
-              <p className={cn("text-[11.5px] mt-0.5 font-medium truncate", isOrdinaryStudent ? "text-indigo-200/80" : "text-slate-500")}>
-                {isRepresentative 
-                  ? 'ثبت و ویرایش وضعیت حضور، غیبت و تاخیر طلاب کلاس تحت نمایندگی شما' 
-                  : isOrdinaryStudent 
-                  ? 'مشاهده وضعیت حضور، تاخیرها، غیبت‌های موجه و غیرموجه شما در دوره‌های آموزشی'
-                  : 'پایش زنده وضعیت کلاس‌ها، ثبت جلسات، گزارش‌گیری جامع غیبت و رسیدگی به مرخصی‌ها'}
-              </p>
-            </div>
+            <p className={cn("text-xs mt-0.5 font-medium truncate", isOrdinaryStudent ? "text-indigo-200/80" : "text-slate-500")}>
+              {isRepresentative
+                ? 'ثبت و ویرایش وضعیت حضور، غیبت و تاخیر طلاب کلاس تحت نمایندگی شما'
+                : isOrdinaryStudent
+                ? 'مشاهده وضعیت حضور، تاخیرها، غیبت‌های موجه و غیرموجه شما در دوره‌های آموزشی'
+                : 'مدیریت زنده جلسات روزانه، ثبت غیبت‌ها، گزارش‌های تحلیلی و رسیدگی به درخواست‌های مرخصی'}
+            </p>
           </div>
 
-          {/* Ordinary Student Action */}
           {isOrdinaryStudent && studentSelfReportingPrograms.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsStudentSelfReportingOpen(true)}
-                className="px-4 py-2 bg-gradient-to-r from-emerald-500 via-teal-600 to-emerald-600 hover:from-emerald-600 hover:to-teal-700 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-2 transition-all cursor-pointer active:scale-95 border border-emerald-400/30 group"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black shadow-sm flex items-center gap-2 transition-colors cursor-pointer active:scale-[0.98]"
               >
-                <Sparkles size={15} className="text-amber-300 group-hover:rotate-12 transition-transform" />
+                <Sparkles size={15} className="text-amber-200" />
                 <span>ثبت خوداظهاری حضور و غیاب</span>
               </button>
             </div>
           )}
 
-          {/* Right/Left Action Controls (Representative quick button + Redesigned Special Settings button) */}
           {!isOrdinaryStudent && (
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
               {isRepresentative && (
                 <button
                   type="button"
                   onClick={() => setIsQuickAttendanceOpen(true)}
-                  className="px-4 py-2.5 bg-gradient-to-l from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-2xl text-xs font-black shadow-md shadow-emerald-600/20 flex items-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-xs flex items-center gap-2 transition-colors cursor-pointer active:scale-[0.98]"
                 >
-                  <Sparkles size={15} className="text-amber-200" />
-                  <span>ثبت سریع حضور و غیاب (۱ کلیک)</span>
+                  <Sparkles size={14} className="text-amber-200" />
+                  <span>ثبت سریع (۱ کلیک)</span>
                 </button>
               )}
 
@@ -3118,115 +3269,108 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 <button
                   type="button"
                   onClick={() => setIsSettingsOpen(true)}
-                  className="group relative flex items-center gap-2.5 pl-4 pr-2.5 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white border border-slate-700/80 shadow-[0_8px_22px_-10px_rgba(15,23,42,0.55)] hover:shadow-[0_12px_28px_-10px_rgba(79,70,229,0.55)] transition-all duration-300 cursor-pointer active:scale-[0.97] overflow-hidden"
+                  className="group relative inline-flex items-center gap-2.5 pl-4 pr-2 py-1.5 rounded-xl bg-slate-950 hover:bg-indigo-950 text-white border border-slate-800 shadow-[0_6px_18px_-10px_rgba(15,23,42,0.5)] transition-all duration-200 cursor-pointer active:scale-[0.97]"
                   title="تنظیمات مهلت ویرایش، ضوابط تاخیر و گزارش‌ها"
                 >
-                  <span className="pointer-events-none absolute inset-0 bg-gradient-to-l from-indigo-500/20 via-transparent to-emerald-500/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-                  <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-inner ring-1 ring-white/20">
-                    <Settings size={16} className="transition-transform duration-500 group-hover:rotate-90" />
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 ring-1 ring-white/15 group-hover:bg-indigo-500/30 transition-colors">
+                    <Settings size={14} className="text-indigo-200 group-hover:text-white transition-transform duration-500 group-hover:rotate-90" />
                   </span>
-                  <span className="relative flex flex-col items-start leading-tight text-right">
-                    <span className="text-xs font-black tracking-tight text-white">تنظیمات بخش</span>
-                    <span className="text-[10px] font-medium text-slate-300 group-hover:text-indigo-200 transition-colors">ضوابط و مهلت ثبت</span>
-                  </span>
+                  <span className="text-xs font-bold tracking-tight whitespace-nowrap">تنظیمات بخش</span>
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {/* Tier 2: Prominent, Elevated Navigation Dock */}
+        {/* Band 2: Sculptural Full-Width Architectural Navigation Rail */}
         {!isOrdinaryStudent && (
-          <div className="px-3 sm:px-6 pb-4">
-            <nav
-              aria-label="ناوبری بخش حضور و غیاب"
-              className="p-1.5 rounded-2xl bg-slate-950 border border-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_-14px_rgba(15,23,42,0.5)] flex items-center gap-1.5 overflow-x-auto scrollbar-thin"
-            >
-              {!isRepresentative && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('class_status')}
-                  className={cn(
-                    "relative flex-1 min-w-[140px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
-                    activeTab === 'class_status'
-                      ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
-                      : "text-slate-300 hover:text-white hover:bg-white/10"
-                  )}
-                >
-                  <LayoutGrid size={15} className={activeTab === 'class_status' ? 'text-emerald-600' : 'text-slate-400'} />
-                  <span>وضعیت کلاس‌ها</span>
-                </button>
-              )}
+          <nav
+            aria-label="ناوبری بخش حضور و غیاب"
+            className="border-t border-slate-200/80 bg-slate-50/70 px-2 sm:px-4 flex items-stretch gap-1 overflow-x-auto scrollbar-thin"
+          >
+            {(() => {
+              const pendingLeaveCount = leaveRequestsList.filter(r => r.status === 'pending').length;
+              const navItems = [
+                !isRepresentative && {
+                  id: 'class_status' as const,
+                  label: 'وضعیت کلاس‌ها',
+                  icon: LayoutGrid,
+                  activeIconColor: 'text-emerald-600'
+                },
+                {
+                  id: 'record' as const,
+                  label: isRepresentative ? 'ثبت حضور و غیاب' : 'ثبت و ویرایش جلسه',
+                  icon: CheckSquare,
+                  activeIconColor: 'text-indigo-600'
+                },
+                {
+                  id: 'report' as const,
+                  label: isRepresentative ? 'آمار غیبت من' : 'گزارش‌ها و آمار غیبت',
+                  icon: FileCheck2,
+                  activeIconColor: 'text-sky-600'
+                },
+                !isRepresentative && {
+                  id: 'representatives_list' as const,
+                  label: 'لیست نمایندگان',
+                  icon: Users,
+                  activeIconColor: 'text-violet-600'
+                },
+                {
+                  id: 'leave_requests' as const,
+                  label: 'درخواست‌های مرخصی',
+                  icon: CalendarCheck,
+                  activeIconColor: 'text-amber-600',
+                  badge: pendingLeaveCount > 0 ? pendingLeaveCount : undefined
+                }
+              ].filter(Boolean) as Array<{
+                id: 'class_status' | 'record' | 'report' | 'representatives_list' | 'leave_requests';
+                label: string;
+                icon: any;
+                activeIconColor: string;
+                badge?: number;
+              }>;
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('record')}
-                className={cn(
-                  "relative flex-1 min-w-[145px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
-                  activeTab === 'record'
-                    ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
-                    : "text-slate-300 hover:text-white hover:bg-white/10"
-                )}
-              >
-                <CheckSquare size={15} className={activeTab === 'record' ? 'text-indigo-600' : 'text-slate-400'} />
-                <span>{isRepresentative ? 'ثبت حضور و غیاب' : 'ثبت و ویرایش جلسه'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('report')}
-                className={cn(
-                  "relative flex-1 min-w-[155px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
-                  activeTab === 'report'
-                    ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
-                    : "text-slate-300 hover:text-white hover:bg-white/10"
-                )}
-              >
-                <FileCheck2 size={15} className={activeTab === 'report' ? 'text-sky-600' : 'text-slate-400'} />
-                <span>{isRepresentative ? 'آمار غیبت من' : 'گزارش‌ها و آمار غیبت'}</span>
-              </button>
-
-              {!isRepresentative && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('representatives_list')}
-                  className={cn(
-                    "relative flex-1 min-w-[135px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
-                    activeTab === 'representatives_list'
-                      ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
-                      : "text-slate-300 hover:text-white hover:bg-white/10"
-                  )}
-                >
-                  <Users size={15} className={activeTab === 'representatives_list' ? 'text-violet-600' : 'text-slate-400'} />
-                  <span>لیست نمایندگان</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('leave_requests')}
-                className={cn(
-                  "relative flex-1 min-w-[155px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
-                  activeTab === 'leave_requests'
-                    ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
-                    : "text-slate-300 hover:text-white hover:bg-white/10"
-                )}
-              >
-                <CalendarCheck size={15} className={activeTab === 'leave_requests' ? 'text-amber-600' : 'text-amber-400'} />
-                <span>درخواست‌های مرخصی</span>
-                {leaveRequestsList.filter(r => r.status === 'pending').length > 0 && (
-                  <span className={cn(
-                    "px-1.5 py-0.5 rounded-full text-[10px] font-black font-mono tabular-nums",
-                    activeTab === 'leave_requests'
-                      ? "bg-rose-600 text-white"
-                      : "bg-rose-500 text-white shadow-sm"
-                  )}>
-                    {leaveRequestsList.filter(r => r.status === 'pending').length}
-                  </span>
-                )}
-              </button>
-            </nav>
-          </div>
+              return navItems.map(item => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={cn(
+                      "group relative flex-1 min-w-[140px] px-4 py-3.5 text-xs sm:text-[13px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap shrink-0",
+                      isActive
+                        ? "bg-white text-slate-950 font-black"
+                        : "text-slate-600 hover:text-slate-950 hover:bg-white/60 font-semibold"
+                    )}
+                  >
+                    <Icon
+                      size={16}
+                      className={cn(
+                        "shrink-0 transition-colors",
+                        isActive ? item.activeIconColor : "text-slate-400 group-hover:text-slate-700"
+                      )}
+                    />
+                    <span>{item.label}</span>
+                    {typeof item.badge === 'number' && (
+                      <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black font-mono tabular-nums">
+                        {item.badge}
+                      </span>
+                    )}
+                    {/* Unmistakable active bottom accent bar */}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "pointer-events-none absolute inset-x-3 bottom-0 h-[3px] rounded-t-full transition-opacity duration-150",
+                        isActive ? "bg-indigo-600 opacity-100" : "bg-slate-300 opacity-0 group-hover:opacity-60"
+                      )}
+                    />
+                  </button>
+                );
+              });
+            })()}
+          </nav>
         )}
       </div>
       )}
@@ -3282,68 +3426,71 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
           return currentDayName !== 'جمعه' && currentDayName !== 'پنج‌شنبه';
         });
 
-        // Status indicator lamp helper (چراغ رنگی روشن/خاموش شونده روی کارت‌های روشن و مدرن)
+        // Precision LED status beacon helper
         const renderStatusLamp = (
           statusKey: 'recorded' | 'substitute' | 'cancelled' | 'holiday' | 'pending',
           size: 'sm' | 'md' = 'md'
         ) => {
-          const dim = size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3';
+          const dim = size === 'sm' ? 'h-2 w-2' : 'h-2.5 w-2.5';
           const palette =
             statusKey === 'recorded'
               ? {
-                  core: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]',
-                  halo: 'bg-emerald-400',
-                  ring: 'ring-emerald-200'
+                  core: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]',
+                  halo: 'bg-emerald-400'
                 }
               : statusKey === 'substitute'
               ? {
-                  core: 'bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.8)]',
-                  halo: 'bg-sky-400',
-                  ring: 'ring-sky-200'
+                  core: 'bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.75)]',
+                  halo: 'bg-sky-400'
                 }
               : statusKey === 'cancelled' || statusKey === 'holiday'
               ? {
-                  core: 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)]',
-                  halo: 'bg-amber-400',
-                  ring: 'ring-amber-200'
+                  core: 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.75)]',
+                  halo: 'bg-amber-400'
                 }
               : {
-                  core: 'bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.9)]',
-                  halo: 'bg-rose-400',
-                  ring: 'ring-rose-200'
+                  core: 'bg-rose-500 shadow-[0_0_9px_rgba(244,63,94,0.85)]',
+                  halo: 'bg-rose-400'
                 };
 
           return (
             <span className={cn('relative inline-flex shrink-0 items-center justify-center', dim)} aria-hidden="true">
               <span
                 className={cn(
-                  'absolute inline-flex h-full w-full rounded-full opacity-75 motion-reduce:animate-none',
+                  'absolute inline-flex h-full w-full rounded-full opacity-70 motion-reduce:animate-none',
                   palette.halo,
                   statusKey === 'pending' ? 'animate-ping' : 'animate-pulse'
                 )}
               />
-              <span className={cn('relative inline-flex h-full w-full rounded-full ring-2', palette.core, palette.ring)} />
+              <span className={cn('relative inline-flex h-full w-full rounded-full', palette.core)} />
             </span>
           );
         };
 
-        // Card Helper Status Function (refined white cards with colored indicator lamp)
+        // Card status resolver — crisp matte-white tokens with ultra-subtle radial atmospheric tint
         const getStatusCardData = (prog: any) => {
           const hol = getHolidayForDate(selectedDate);
           const rec = getConsolidatedSessionLog(attendanceRecords, prog.id, selectedDate, prog.title);
 
           if (rec) {
             if (rec.isCancelled) {
-              const paidTag = rec.isPaidCancellation ? ' • با حق‌الزحمه' : '';
+              const paidTag = rec.isPaidCancellation ? ' · با حق‌الزحمه' : '';
               const typePrefix = rec.cancellationType ? `${rec.cancellationType}: ` : '';
               return {
                 statusKey: 'cancelled' as const,
                 badgeText: rec.isPaidCancellation ? 'تعطیل · با حق‌الزحمه' : 'تعطیل',
+                shortLabel: 'تعطیل',
                 labelColor: 'text-amber-700',
-                topRule: 'bg-amber-400',
                 hoverBorder: 'hover:border-amber-300',
-                stripBg: 'bg-amber-50/70 text-amber-900 border-amber-100',
-                description: `${typePrefix}${rec.cancellationReason || 'عدم تشکیل جلسه'}${paidTag}`
+                cornerGlow: 'bg-[radial-gradient(circle_at_top_right,rgba(245,158,11,0.10),transparent_65%)]',
+                description: `${typePrefix}${rec.cancellationReason || 'عدم تشکیل جلسه'}${paidTag}`,
+                isPaid: Boolean(rec.isPaidCancellation),
+                presentCount: 0,
+                absentCount: 0,
+                lateCount: 0,
+                totalCount: 0,
+                substituteName: '',
+                notes: ''
               };
             }
 
@@ -3351,37 +3498,47 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
               return {
                 statusKey: 'substitute' as const,
                 badgeText: 'استاد جایگزین',
+                shortLabel: 'جایگزین',
                 labelColor: 'text-sky-700',
-                topRule: 'bg-sky-500',
                 hoverBorder: 'hover:border-sky-300',
-                stripBg: 'bg-sky-50/70 text-sky-900 border-sky-100',
-                substituteName: rec.substituteTeacherName,
-                notes: rec.substituteTeacherNotes
+                cornerGlow: 'bg-[radial-gradient(circle_at_top_right,rgba(14,165,233,0.10),transparent_65%)]',
+                substituteName: rec.substituteTeacherName || 'تعیین نشده',
+                notes: rec.substituteTeacherNotes || '',
+                description: '',
+                isPaid: false,
+                presentCount: 0,
+                absentCount: 0,
+                lateCount: 0,
+                totalCount: 0
               };
             }
 
-            const presentCount = rec.students && rec.students.length > 0 
-              ? rec.students.filter((s: any) => s.status === 'present').length 
+            const presentCount = rec.students && rec.students.length > 0
+              ? rec.students.filter((s: any) => s.status === 'present').length
               : (rec.presentCount !== undefined ? Number(rec.presentCount) : 0);
-            const absentCount = rec.students && rec.students.length > 0 
-              ? rec.students.filter((s: any) => s.status === 'absent').length 
+            const absentCount = rec.students && rec.students.length > 0
+              ? rec.students.filter((s: any) => s.status === 'absent').length
               : (rec.absentCount !== undefined ? Number(rec.absentCount) : 0);
-            const lateCount = rec.students && rec.students.length > 0 
-              ? rec.students.filter((s: any) => s.status === 'late').length 
+            const lateCount = rec.students && rec.students.length > 0
+              ? rec.students.filter((s: any) => s.status === 'late').length
               : (rec.lateCount !== undefined ? Number(rec.lateCount) : 0);
             const totalCount = rec.students?.length || (presentCount + absentCount + lateCount);
 
             return {
               statusKey: 'recorded' as const,
               badgeText: 'ثبت‌شده',
+              shortLabel: 'ثبت‌شده',
               labelColor: 'text-emerald-700',
-              topRule: 'bg-emerald-500',
               hoverBorder: 'hover:border-emerald-300',
-              stripBg: 'bg-slate-50 text-slate-800 border-slate-100',
+              cornerGlow: 'bg-[radial-gradient(circle_at_top_right,rgba(16,185,129,0.09),transparent_65%)]',
               presentCount,
               absentCount,
               lateCount,
-              totalCount
+              totalCount,
+              description: '',
+              isPaid: false,
+              substituteName: '',
+              notes: ''
             };
           }
 
@@ -3389,21 +3546,36 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
             return {
               statusKey: 'holiday' as const,
               badgeText: hol.isPaidHoliday ? 'تعطیل · با حق‌الزحمه' : 'تعطیل تقویمی',
+              shortLabel: 'تعطیل',
               labelColor: 'text-amber-700',
-              topRule: 'bg-amber-400',
               hoverBorder: 'hover:border-amber-300',
-              stripBg: 'bg-amber-50/70 text-amber-900 border-amber-100',
-              description: hol.title
+              cornerGlow: 'bg-[radial-gradient(circle_at_top_right,rgba(245,158,11,0.10),transparent_65%)]',
+              description: hol.title,
+              isPaid: Boolean(hol.isPaidHoliday),
+              presentCount: 0,
+              absentCount: 0,
+              lateCount: 0,
+              totalCount: 0,
+              substituteName: '',
+              notes: ''
             };
           }
 
           return {
             statusKey: 'pending' as const,
             badgeText: 'ثبت‌نشده',
+            shortLabel: 'ثبت‌نشده',
             labelColor: 'text-rose-600',
-            topRule: 'bg-rose-500',
             hoverBorder: 'hover:border-rose-300',
-            stripBg: 'bg-rose-50/60 text-rose-700 border-rose-100'
+            cornerGlow: 'bg-[radial-gradient(circle_at_top_right,rgba(244,63,94,0.08),transparent_65%)]',
+            description: '',
+            isPaid: false,
+            presentCount: 0,
+            absentCount: 0,
+            lateCount: 0,
+            totalCount: 0,
+            substituteName: '',
+            notes: ''
           };
         };
 
@@ -3481,579 +3653,578 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
         const gradeOptions = Array.from(new Set(programs.map(p => p.grade).filter(Boolean))).sort();
 
         return (
-          <div className="space-y-6">
-            {/* Top Date & Day Navigation Bar */}
-            <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-5 text-white shadow-xl border border-indigo-500/20 space-y-4">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                    <LayoutGrid size={22} />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-base sm:text-lg font-black text-white">پایش کارتی وضعیت کلاس‌های روزانه</h2>
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white">
-                        {currentDayName}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-300 font-medium mt-0.5">
-                      نمایش هوشمند فقط کلاس‌های دارای برنامه در روز انتخاب‌شده، همراه با تفکیک کلاس‌های مشاوره و وضعیت حضور و غیاب
-                    </p>
-                  </div>
-                </div>
-
-                {/* Date Picker & Prev/Next Day Controls */}
+          <div className="space-y-4">
+            {/* Unified Operational Command Bar (Date + Status Filter Matrix + Search & View Density) */}
+            <div className="bg-white rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.03)] divide-y divide-slate-100">
+              {/* Row 1: Date Controls & Live Status Filter Strip */}
+              <div className="px-4 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                {/* Date Navigator */}
                 <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handlePrevDay}
-                    className="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition-all border border-white/20 cursor-pointer flex items-center gap-1 text-xs font-bold"
-                    title="روز قبل"
-                  >
-                    <ChevronRight size={16} />
-                    <span className="hidden sm:inline">روز قبل</span>
-                  </button>
-
-                  <div className="w-44 text-slate-900">
-                    <ShamsiDatePicker
-                      value={selectedDate}
-                      onChange={(d) => setSelectedDate(d)}
-                      label=""
-                      placeholder="انتخاب تاریخ"
-                    />
+                  <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200/80">
+                    <span className="text-sm font-black text-slate-950 whitespace-nowrap">{currentDayName}</span>
+                    <button
+                      type="button"
+                      onClick={handlePrevDay}
+                      className="h-8 w-8 rounded-lg hover:bg-slate-100 text-slate-600 hover:text-slate-950 transition-colors flex items-center justify-center cursor-pointer"
+                      title="روز قبل"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                    <div className="w-36 sm:w-40">
+                      <ShamsiDatePicker
+                        value={selectedDate}
+                        onChange={(d) => setSelectedDate(d)}
+                        label=""
+                        placeholder="انتخاب تاریخ"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleNextDay}
+                      className="h-8 w-8 rounded-lg hover:bg-slate-100 text-slate-600 hover:text-slate-950 transition-colors flex items-center justify-center cursor-pointer"
+                      title="روز بعد"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleNextDay}
-                    className="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition-all border border-white/20 cursor-pointer flex items-center gap-1 text-xs font-bold"
-                    title="روز بعد"
-                  >
-                    <span className="hidden sm:inline">روز بعد</span>
-                    <ChevronLeft size={16} />
-                  </button>
+                  {/* Quick Jump Buttons */}
+                  <div className="flex items-center gap-1 overflow-x-auto scrollbar-thin">
+                    {[
+                      { label: 'امروز', date: getTodayShamsi() },
+                      { label: 'دیروز', date: getOffsetShamsiDate(-1) },
+                      { label: 'پریروز', date: getOffsetShamsiDate(-2) },
+                      { label: '۳ روز قبل', date: getOffsetShamsiDate(-3) },
+                      { label: 'هفته قبل', date: getOffsetShamsiDate(-7) }
+                    ].map(item => {
+                      const isSel = item.date === selectedDate;
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          onClick={() => setSelectedDate(item.date)}
+                          className={cn(
+                            "px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                            isSel
+                              ? "bg-slate-950 text-white"
+                              : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"
+                          )}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDate(getTodayShamsi())}
-                    className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-xs border border-white/20 cursor-pointer"
-                  >
-                    امروز
-                  </button>
+                {/* Status Filter Matrix with LED Beacons */}
+                <div className="flex items-center gap-1 overflow-x-auto scrollbar-thin shrink-0">
+                  {[
+                    { key: 'all' as const, label: 'همه', count: basePrograms.length, lamp: null, activeClass: 'bg-slate-950 text-white border-slate-950' },
+                    { key: 'recorded' as const, label: 'ثبت‌شده', count: totalRec, lamp: 'recorded' as const, activeClass: 'bg-emerald-50 text-emerald-900 border-emerald-400' },
+                    { key: 'substitute' as const, label: 'جایگزین', count: totalSub, lamp: 'substitute' as const, activeClass: 'bg-sky-50 text-sky-900 border-sky-400' },
+                    { key: 'cancelled' as const, label: 'تعطیل', count: totalCanc, lamp: 'cancelled' as const, activeClass: 'bg-amber-50 text-amber-900 border-amber-400' },
+                    { key: 'pending' as const, label: 'ثبت‌نشده', count: totalPend, lamp: 'pending' as const, activeClass: 'bg-rose-50 text-rose-900 border-rose-400' }
+                  ].map(chip => {
+                    const isActive = classStatusColorFilter === chip.key;
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => setClassStatusColorFilter(chip.key === 'all' ? 'all' : (isActive ? 'all' : chip.key))}
+                        className={cn(
+                          "px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0",
+                          isActive
+                            ? chip.activeClass
+                            : "bg-white hover:bg-slate-50 text-slate-600 border-slate-200/80"
+                        )}
+                      >
+                        {chip.lamp && renderStatusLamp(chip.lamp, 'sm')}
+                        <span>{chip.label}</span>
+                        <span className={cn("font-mono tabular-nums font-black", isActive ? "opacity-100" : "text-slate-900")}>
+                          {chip.count}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Quick Date Pills for Past Days */}
-              <div className="pt-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
-                <span className="text-[11px] font-bold text-slate-300 shrink-0 ml-1">دسترسی سریع به روزهای قبل:</span>
-                {[
-                  { label: 'امروز', date: getTodayShamsi() },
-                  { label: 'دیروز', date: getOffsetShamsiDate(-1) },
-                  { label: 'پریروز', date: getOffsetShamsiDate(-2) },
-                  { label: '۳ روز قبل', date: getOffsetShamsiDate(-3) },
-                  { label: '۴ روز قبل', date: getOffsetShamsiDate(-4) },
-                  { label: '۱ هفته قبل', date: getOffsetShamsiDate(-7) }
-                ].map(item => {
-                  const isSel = item.date === selectedDate;
-                  return (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onClick={() => setSelectedDate(item.date)}
-                      className={cn(
-                        "px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all shrink-0 cursor-pointer border",
-                        isSel
-                          ? "bg-emerald-500 text-white border-emerald-400 shadow-xs"
-                          : "bg-white/10 hover:bg-white/20 text-slate-200 border-white/15"
-                      )}
-                    >
-                      {item.label} ({item.date.split('/')[2]})
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Day Notice & Stats Counter Strip */}
-              <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-2 text-emerald-300 font-bold">
-                  <Info size={14} className="shrink-0 text-emerald-400" />
-                  <span>تضمین برنامه‌ریزی: کلاس‌هایی که در روز «{currentDayName}» درس ندارند کلاً از لیست مخفی شده‌اند.</span>
-                </div>
-
-                <div className="flex items-center gap-1.5 overflow-x-auto text-[11px] font-bold shrink-0 py-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusColorFilter('all')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-1.5 font-mono tabular-nums",
-                      classStatusColorFilter === 'all'
-                        ? "bg-white text-slate-900 border-white shadow-sm font-black"
-                        : "bg-white/10 hover:bg-white/20 text-white border-white/15"
+              {/* Row 2: Search, Select Filters, Category Segmented Switch & View Density Toggle */}
+              <div className="px-4 py-2.5 bg-slate-50/40 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 flex-wrap flex-1">
+                  <div className="relative min-w-[200px] flex-1 max-w-sm">
+                    <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={classStatusSearchQuery}
+                      onChange={(e) => setClassStatusSearchQuery(e.target.value)}
+                      placeholder="جستجوی درس، استاد یا مدرس..."
+                      className="w-full pl-8 pr-9 py-1.5 bg-white border border-slate-200/90 rounded-lg text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10"
+                    />
+                    {classStatusSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setClassStatusSearchQuery('')}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X size={13} />
+                      </button>
                     )}
-                    title="نمایش تمامی کلاس‌ها بدون محدودیت وضعیت"
-                  >
-                    <span className="font-vazir">همه کلاس‌ها</span>
-                    <span className="opacity-80">{basePrograms.length}</span>
-                  </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'recorded' ? 'all' : 'recorded')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
-                      classStatusColorFilter === 'recorded'
-                        ? "bg-white text-slate-900 border-emerald-400 shadow-sm font-black ring-2 ring-emerald-400/40"
-                        : "bg-white/10 hover:bg-white/15 text-emerald-200 border-white/15"
-                    )}
-                    title="فیلتر فقط کلاس‌های ثبت‌شده - کلیک مجدد برای لغو"
-                  >
-                    {renderStatusLamp('recorded', 'sm')}
-                    <span>ثبت‌شده</span>
-                    <span className="font-mono tabular-nums opacity-90">{totalRec}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'substitute' ? 'all' : 'substitute')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
-                      classStatusColorFilter === 'substitute'
-                        ? "bg-white text-slate-900 border-sky-400 shadow-sm font-black ring-2 ring-sky-400/40"
-                        : "bg-white/10 hover:bg-white/15 text-sky-200 border-white/15"
-                    )}
-                    title="فیلتر فقط کلاس‌های دارای استاد جایگزین - کلیک مجدد برای لغو"
-                  >
-                    {renderStatusLamp('substitute', 'sm')}
-                    <span>جایگزین</span>
-                    <span className="font-mono tabular-nums opacity-90">{totalSub}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'cancelled' ? 'all' : 'cancelled')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
-                      classStatusColorFilter === 'cancelled'
-                        ? "bg-white text-slate-900 border-amber-400 shadow-sm font-black ring-2 ring-amber-400/40"
-                        : "bg-white/10 hover:bg-white/15 text-amber-200 border-white/15"
-                    )}
-                    title="فیلتر فقط کلاس‌های تعطیل‌شده - کلیک مجدد برای لغو"
-                  >
-                    {renderStatusLamp('cancelled', 'sm')}
-                    <span>تعطیل</span>
-                    <span className="font-mono tabular-nums opacity-90">{totalCanc}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'pending' ? 'all' : 'pending')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
-                      classStatusColorFilter === 'pending'
-                        ? "bg-white text-slate-900 border-rose-400 shadow-sm font-black ring-2 ring-rose-400/40"
-                        : "bg-white/10 hover:bg-white/15 text-rose-200 border-white/15"
-                    )}
-                    title="فیلتر فقط کلاس‌های ثبت‌نشده - کلیک مجدد برای لغو"
-                  >
-                    {renderStatusLamp('pending', 'sm')}
-                    <span>ثبت‌نشده</span>
-                    <span className="font-mono tabular-nums opacity-90">{totalPend}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Filter Bar */}
-            <div className="bg-white rounded-3xl p-4 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-wrap flex-1">
-                {/* Search */}
-                <div className="relative min-w-[200px] flex-1">
-                  <Search size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={classStatusSearchQuery}
-                    onChange={(e) => setClassStatusSearchQuery(e.target.value)}
-                    placeholder="جستجوی نام درس، استاد یا مدرس..."
-                    className="w-full pl-3 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold focus:outline-none focus:border-indigo-500"
-                  />
-                  {classStatusSearchQuery && (
-                    <button onClick={() => setClassStatusSearchQuery('')} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Grade Filter */}
-                <div className="min-w-[150px]">
                   <select
                     value={classStatusGradeFilter}
                     onChange={(e) => setClassStatusGradeFilter(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                    className="px-2.5 py-1.5 bg-white border border-slate-200/90 rounded-lg text-xs font-bold text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer"
                   >
-                    <option value="all">همه پایه‌های تحصیلی</option>
+                    <option value="all">همه پایه‌ها</option>
                     {gradeOptions.map(g => (
                       <option key={g} value={g}>{g}</option>
                     ))}
                   </select>
-                </div>
 
-                {/* Card Status / Color Filter Dropdown */}
-                <div className="min-w-[170px]">
-                  <select
-                    value={classStatusColorFilter}
-                    onChange={(e) => setClassStatusColorFilter(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
-                  >
-                    <option value="all">همه وضعیت‌ها (همه رنگ‌ها)</option>
-                    <option value="pending">🔴 فقط انجام‌نشده / معوق (قرمز)</option>
-                    <option value="recorded">🟢 فقط ثبت‌شده (سبز)</option>
-                    <option value="substitute">🔵 فقط استاد جایگزین (آبی)</option>
-                    <option value="cancelled">🟡 فقط تعطیل‌شده (کرمی)</option>
-                  </select>
-                </div>
-
-                {/* Attendance Method Filter Dropdown (اصلاح ۴: تفکیک کلاس‌های خوداظهاری از دارای نماینده) */}
-                <div className="min-w-[160px]">
                   <select
                     value={attendanceMethodFilter}
                     onChange={(e) => setAttendanceMethodFilter(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                    className="px-2.5 py-1.5 bg-white border border-slate-200/90 rounded-lg text-xs font-bold text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer"
                   >
-                    <option value="all">همه روش‌های ثبت (کل کلاس‌ها)</option>
-                    <option value="representative">👥 فقط کلاس‌های دارای نماینده</option>
-                    <option value="self_reporting">✍️ فقط کلاس‌های خود اظهاری</option>
+                    <option value="all">همه روش‌های ثبت</option>
+                    <option value="representative">دارای نماینده</option>
+                    <option value="self_reporting">خوداظهاری</option>
                   </select>
                 </div>
-              </div>
 
-              {/* Category Tab Toggle (All / Academic / Counseling) & Compact View Toggle */}
-              <div className="flex items-center gap-2 flex-wrap shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !isCompactView;
-                    setIsCompactView(next);
-                    localStorage.setItem('attendance_compact_view', String(next));
-                  }}
-                  className={cn(
-                    "px-3.5 py-2 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer border shrink-0 active:scale-[0.98]",
-                    isCompactView
-                      ? "bg-slate-900 text-white border-slate-800 shadow-sm"
-                      : "bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200"
-                  )}
-                  title="تغییر حالت نمایش به کارت‌های فشرده و جمع‌وجور برای دیدن یکجای ده‌ها کلاس"
-                >
-                  <Layers size={14} className={isCompactView ? "text-emerald-400" : "text-slate-600"} />
-                  <span>{isCompactView ? "حالت متراکم (فعال)" : "نمای جمع‌وجور"}</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {/* Category Segmented Control */}
+                  <div className="p-0.5 bg-slate-200/70 rounded-lg inline-flex items-center">
+                    {[
+                      { key: 'all' as const, label: 'همه', count: filteredPrograms.length },
+                      { key: 'academic' as const, label: 'درسی', count: academicProgs.length },
+                      { key: 'counseling' as const, label: 'مشاوره', count: counselingProgs.length }
+                    ].map(tab => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setClassStatusCategoryTab(tab.key)}
+                        className={cn(
+                          "px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1",
+                          classStatusCategoryTab === tab.key
+                            ? "bg-white text-slate-950 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        )}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="font-mono tabular-nums text-[10px] opacity-65">{tab.count}</span>
+                      </button>
+                    ))}
+                  </div>
 
-                <div className="p-1 bg-slate-100 rounded-2xl flex items-center border border-slate-200 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusCategoryTab('all')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer",
-                      classStatusCategoryTab === 'all' ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    همه ({filteredPrograms.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusCategoryTab('academic')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1",
-                      classStatusCategoryTab === 'academic' ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    <BookOpen size={13} />
-                    <span>درسی ({academicProgs.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setClassStatusCategoryTab('counseling')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1",
-                      classStatusCategoryTab === 'counseling' ? "bg-white text-amber-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    <Sparkles size={13} />
-                    <span>مشاوره ({counselingProgs.length})</span>
-                  </button>
+                  {/* Dual-Mode View Density Switcher (Defaults to Compact) */}
+                  <div className="p-0.5 bg-slate-200/70 rounded-lg inline-flex items-center" role="group" aria-label="تراکم نمایش کارت‌ها">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCompactView(true);
+                        localStorage.setItem('attendance_compact_view_v2', 'true');
+                      }}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap",
+                        isCompactView ? "bg-slate-950 text-white shadow-2xs" : "text-slate-600 hover:text-slate-900"
+                      )}
+                      title="نمای متراکم (پیش‌فرض)"
+                    >
+                      <LayoutGrid size={12} />
+                      <span>متراکم</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCompactView(false);
+                        localStorage.setItem('attendance_compact_view_v2', 'false');
+                      }}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap",
+                        !isCompactView ? "bg-slate-950 text-white shadow-2xs" : "text-slate-600 hover:text-slate-900"
+                      )}
+                      title="نمای گسترده با جزئیات بیشتر"
+                    >
+                      <Rows3 size={12} />
+                      <span>گسترده</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
             {/* Empty State */}
             {filteredPrograms.length === 0 && (
-              <div className="bg-white rounded-3xl p-12 border border-slate-200 text-center space-y-3">
-                <CalendarIcon size={48} className="mx-auto text-slate-300" />
-                <h3 className="text-base font-black text-slate-800">هیچ کلاسی برای نمایش در این روز وجود ندارد</h3>
+              <div className="bg-white rounded-2xl p-12 border border-slate-200/85 text-center space-y-2.5">
+                <CalendarIcon size={36} className="mx-auto text-slate-300" />
+                <h3 className="text-sm font-black text-slate-900">هیچ کلاسی برای نمایش در این روز وجود ندارد</h3>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  طبق برنامه‌ریزی هفتگی، برای روز «{currentDayName}» ({selectedDate}) با فیلترهای انتخابی کلاسی تعریف نشده است.
+                  طبق برنامه هفتگی، برای روز «{currentDayName}» ({selectedDate}) با فیلترهای فعلی کلاسی ثبت نشده است.
                 </p>
               </div>
             )}
 
-            {/* Unified refined white card renderer with glowing colored indicator lamp */}
+            {/* Reimagined Swiss-Ledger Class Cards (Compact Default + Expanded Executive) */}
             {(() => {
               const renderClassStatusCard = (prog: any, kind: 'academic' | 'counseling' | 'self_reporting') => {
                 const st = getStatusCardData(prog);
-                const totalAtt = (st.presentCount || 0) + (st.absentCount || 0) + (st.lateCount || 0);
-                const presenceRate = totalAtt > 0 ? Math.round(((st.presentCount || 0) / totalAtt) * 100) : 100;
+                const totalAtt = st.presentCount + st.absentCount + st.lateCount;
+                const presenceRate = totalAtt > 0 ? Math.round((st.presentCount / totalAtt) * 100) : 0;
+                const presentPct = totalAtt > 0 ? (st.presentCount / totalAtt) * 100 : 0;
+                const latePct = totalAtt > 0 ? (st.lateCount / totalAtt) * 100 : 0;
+                const absentPct = totalAtt > 0 ? (st.absentCount / totalAtt) * 100 : 0;
                 const teacherLabel = kind === 'counseling' ? 'مشاور' : 'استاد';
+                const teacherName = getProgramTeacherName(prog);
                 const gradeLabel = prog.grade || (kind === 'counseling' ? 'مشاوره' : kind === 'self_reporting' ? 'خوداظهاری' : 'عمومی');
                 const roomLabel = prog.classroomTitle || prog.location || '';
+                const repInfo = kind === 'self_reporting' ? { name: '', phone: '' } : getProgramRepInfo(prog);
+                const isCopied = copiedRepKey === prog.id;
 
+                const openRecord = () => {
+                  setSelectedProgramId(prog.id);
+                  setActiveTab('record');
+                };
+
+                // COMPACT MODE (DEFAULT) — High-Density Swiss-Ledger Precision Tile
                 if (isCompactView) {
                   return (
                     <div
                       key={prog.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={openRecord}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRecord(); } }}
                       className={cn(
-                        "group rounded-2xl bg-white border border-slate-200/90 p-3 flex flex-col justify-between gap-2 transition-all duration-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-[0_10px_24px_-12px_rgba(15,23,42,0.16)] min-h-[112px]",
+                        "group relative rounded-xl bg-white border border-slate-200/90 p-3 flex flex-col justify-between gap-2.5 text-right transition-all duration-150 cursor-pointer overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:shadow-[0_10px_24px_-12px_rgba(15,23,42,0.14)] hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
                         st.hoverBorder
                       )}
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[10px] font-bold text-slate-500 truncate">{gradeLabel}</span>
-                        <div className="flex items-center gap-1.5 shrink-0" title={st.badgeText}>
-                          {renderStatusLamp(st.statusKey, 'sm')}
-                        </div>
-                      </div>
+                      {/* Ultra-subtle radial status atmosphere */}
+                      <span aria-hidden="true" className={cn("pointer-events-none absolute inset-0", st.cornerGlow)} />
 
-                      <div className="space-y-0.5 min-w-0 flex-1">
-                        <h4 className="text-[11.5px] font-black text-slate-900 truncate leading-snug" title={prog.title}>
-                          {prog.title}
-                        </h4>
-                        <p className="text-[10px] text-slate-500 truncate font-medium">
-                          {teacherLabel}: {getProgramTeacherName(prog)}
-                        </p>
-                        {kind !== 'self_reporting' ? (
-                          <p className="text-[9.5px] text-slate-400 truncate">
-                            نماینده: {getProgramRepName(prog)}
-                          </p>
+                      {/* Row 1: LED Beacon + Status | Rate or Grade */}
+                      <div className="relative flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {renderStatusLamp(st.statusKey, 'sm')}
+                          <span className={cn("text-[10.5px] font-black truncate", st.labelColor)}>
+                            {st.shortLabel}
+                          </span>
+                          {st.isPaid && (
+                            <span className="text-[9px] font-black text-emerald-700 shrink-0" title="با حق‌الزحمه">
+                              · حق‌الزحمه
+                            </span>
+                          )}
+                        </div>
+                        {st.statusKey === 'recorded' ? (
+                          <span className="font-mono tabular-nums text-[11px] font-black text-slate-900 shrink-0">
+                            {presenceRate}٪
+                          </span>
                         ) : (
-                          <p className="text-[9.5px] text-emerald-700 font-bold truncate">خوداظهاری</p>
+                          <span className="text-[10px] font-semibold text-slate-400 truncate shrink-0">
+                            {gradeLabel}
+                          </span>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                      {/* Row 2: Hero Title + Teacher */}
+                      <div className="relative min-w-0 space-y-0.5">
+                        <h4 className="text-[12.5px] font-black text-slate-950 group-hover:text-indigo-700 transition-colors truncate leading-snug" title={prog.title}>
+                          {prog.title}
+                        </h4>
+                        <p className="text-[10.5px] font-medium text-slate-500 truncate" title={`${teacherLabel}: ${teacherName}`}>
+                          {teacherName}
+                          {st.statusKey === 'recorded' && (
+                            <>
+                              <span aria-hidden="true" className="mx-1 text-slate-300">·</span>
+                              <span className="text-slate-400">{gradeLabel}</span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      {/* Row 3: Proportional Micro Telemetry */}
+                      <div className="relative">
+                        {st.statusKey === 'recorded' && (
+                          <div className="space-y-1">
+                            <div className="h-1 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                              {presentPct > 0 && <div className="h-full bg-emerald-500" style={{ width: `${presentPct}%` }} />}
+                              {latePct > 0 && <div className="h-full bg-amber-400" style={{ width: `${latePct}%` }} />}
+                              {absentPct > 0 && <div className="h-full bg-rose-500" style={{ width: `${absentPct}%` }} />}
+                            </div>
+                            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
+                              <span className="text-emerald-700 font-bold">{st.presentCount}<span className="font-vazir font-medium text-slate-400"> ح</span></span>
+                              <span className={cn("font-bold", st.absentCount > 0 ? "text-rose-600" : "text-slate-400")}>{st.absentCount}<span className="font-vazir font-medium text-slate-400"> غ</span></span>
+                              <span className={cn("font-bold", st.lateCount > 0 ? "text-amber-700" : "text-slate-400")}>{st.lateCount}<span className="font-vazir font-medium text-slate-400"> ت</span></span>
+                            </div>
+                          </div>
+                        )}
+
+                        {st.statusKey === 'substitute' && (
+                          <p className="text-[10.5px] font-bold text-sky-700 truncate pt-0.5" title={`جایگزین: ${st.substituteName}`}>
+                            جایگزین: {st.substituteName}
+                          </p>
+                        )}
+
+                        {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
+                          <p className="text-[10.5px] font-semibold text-amber-800 truncate pt-0.5" title={st.description}>
+                            {st.description}
+                          </p>
+                        )}
+
+                        {st.statusKey === 'pending' && (
+                          <div className="border-t border-dashed border-rose-200/80 pt-1 text-[10px] font-bold text-rose-500/90 flex items-center justify-between">
+                            <span>{kind === 'self_reporting' ? 'منتظر خوداظهاری' : 'منتظر ثبت'}</span>
+                            <ArrowUpLeft size={11} className="opacity-0 group-hover:opacity-100 transition-opacity" />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Row 4: Clickable Rep Name (Copies Phone) + Quick Status Trigger */}
+                      <div className="relative flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
+                        {kind !== 'self_reporting' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyRepPhone(prog, e)}
+                            title={repInfo.phone ? `کلیک برای کپی شماره همراه: ${repInfo.phone}` : 'شماره همراهی برای نماینده ثبت نشده است'}
+                            className={cn(
+                              "min-w-0 inline-flex items-center gap-1 text-[10.5px] font-bold transition-colors cursor-pointer rounded px-1 -mr-1 py-0.5 hover:bg-slate-100",
+                              isCopied ? "text-emerald-700 bg-emerald-50 hover:bg-emerald-50" : repInfo.phone ? "text-slate-700 hover:text-indigo-700" : "text-slate-400"
+                            )}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check size={10.5} className="shrink-0 text-emerald-600" />
+                                <span className="truncate">کپی شد</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="truncate">{repInfo.name}</span>
+                                {repInfo.phone && (
+                                  <Copy size={9.5} className="shrink-0 text-slate-300 group-hover:text-indigo-500 transition-colors" />
+                                )}
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-[10px] font-bold text-emerald-700 truncate">خوداظهاری</span>
+                        )}
+
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelectedProgramId(prog.id);
-                            setActiveTab('record');
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQuickStatusModal({ prog, initialMode: st.statusKey });
                           }}
-                          className="flex-1 py-1 px-2 rounded-lg text-[10px] font-bold bg-slate-900 hover:bg-slate-800 text-white transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
-                          title={kind === 'self_reporting' ? 'مشاهده آمار و لیست خوداظهاری' : 'ثبت و ویرایش'}
-                        >
-                          <span>{kind === 'self_reporting' ? 'مشاهده' : 'ثبت'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                          className="py-1 px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all flex items-center justify-center cursor-pointer active:scale-[0.97]"
+                          className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
                           title="تغییر سریع وضعیت"
+                          aria-label="تغییر سریع وضعیت"
                         >
-                          <SlidersHorizontal size={11} />
+                          <SlidersHorizontal size={12} />
                         </button>
                       </div>
                     </div>
                   );
                 }
 
+                // EXPANDED MODE — Sculpted Editorial Executive Card
                 return (
                   <div
                     key={prog.id}
                     className={cn(
-                      "group rounded-2xl bg-white border border-slate-200/90 overflow-hidden flex flex-col justify-between transition-all duration-200 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-[0_14px_30px_-14px_rgba(15,23,42,0.16)] hover:-translate-y-0.5 min-h-[178px]",
+                      "group relative rounded-2xl bg-white border border-slate-200/90 p-4 flex flex-col justify-between gap-3.5 transition-all duration-150 overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.03)] hover:shadow-[0_14px_30px_-14px_rgba(15,23,42,0.14)] hover:-translate-y-0.5",
                       st.hoverBorder
                     )}
                   >
-                    {/* Subtle thin top hairline color key */}
-                    <div className={cn("h-1 w-full opacity-90", st.topRule)} />
+                    <span aria-hidden="true" className={cn("pointer-events-none absolute inset-0", st.cornerGlow)} />
 
-                    <div className="p-3.5 flex flex-col justify-between gap-2.5 flex-1">
-                      {/* Header Row: Lamp + Status Label | Grade & Rate */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          {renderStatusLamp(st.statusKey, 'md')}
-                          <span className={cn("text-[11px] font-black truncate", st.labelColor)}>
-                            {st.badgeText}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-500 shrink-0">
-                          <span>{gradeLabel}</span>
-                          {st.statusKey === 'recorded' && (
-                            <>
-                              <span aria-hidden="true" className="text-slate-300">·</span>
-                              <span className="font-mono tabular-nums text-emerald-700 font-black" title={`درصد حضور: ${presenceRate}٪`}>
-                                {presenceRate}٪
-                              </span>
-                            </>
-                          )}
-                        </div>
+                    {/* Header Signal & Location */}
+                    <div className="relative flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {renderStatusLamp(st.statusKey, 'md')}
+                        <span className={cn("text-xs font-black truncate", st.labelColor)}>
+                          {st.badgeText}
+                        </span>
                       </div>
+                      <span className="text-[11px] font-semibold text-slate-400 truncate shrink-0">
+                        {gradeLabel}
+                        {roomLabel ? ` · ${roomLabel}` : ''}
+                      </span>
+                    </div>
 
-                      {/* Title & Quiet Metadata */}
-                      <div className="space-y-1 flex-1 min-w-0">
-                        <h4 className="text-[13px] font-black text-slate-900 leading-snug line-clamp-1" title={prog.title}>
-                          {prog.title}
-                        </h4>
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
-                          <User size={12} className="shrink-0 text-slate-400" />
-                          <span className="truncate">{teacherLabel}: {getProgramTeacherName(prog)}</span>
-                        </div>
+                    {/* Title & Two-Column People Strip */}
+                    <div className="relative space-y-2">
+                      <h4 className="text-[14.5px] font-black text-slate-950 leading-snug line-clamp-1" title={prog.title}>
+                        {prog.title}
+                      </h4>
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <span className="text-slate-600 font-medium truncate" title={`${teacherLabel}: ${teacherName}`}>
+                          <span className="text-slate-400">{teacherLabel}: </span>
+                          {teacherName}
+                        </span>
+
                         {kind !== 'self_reporting' ? (
-                          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500">
-                            <UserCheck size={11} className="shrink-0 text-slate-400" />
-                            <span className="truncate">نماینده: {getProgramRepName(prog)}</span>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyRepPhone(prog, e)}
+                            title={repInfo.phone ? `کلیک برای کپی شماره همراه: ${repInfo.phone}` : 'شماره همراهی برای نماینده ثبت نشده است'}
+                            className={cn(
+                              "inline-flex items-center gap-1 font-bold transition-colors cursor-pointer shrink-0 max-w-[52%] rounded-md px-1.5 py-0.5 -ml-1.5 hover:bg-slate-100",
+                              isCopied ? "text-emerald-700 bg-emerald-50" : repInfo.phone ? "text-slate-800 hover:text-indigo-700" : "text-slate-400"
+                            )}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check size={12} className="shrink-0 text-emerald-600" />
+                                <span className="truncate">شماره کپی شد</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-slate-400 font-medium shrink-0">نماینده:</span>
+                                <span className="truncate">{repInfo.name}</span>
+                                {repInfo.phone && <Copy size={11} className="shrink-0 text-slate-400" />}
+                              </>
+                            )}
+                          </button>
                         ) : (
-                          <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-emerald-700">
-                            <UserCheck size={11} className="shrink-0 text-emerald-600" />
-                            <span>شیوه: خوداظهاری طلاب</span>
-                          </div>
+                          <span className="text-[11px] font-bold text-emerald-700 shrink-0">ثبت خوداظهاری</span>
                         )}
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-medium truncate">
-                          <span>{prog.attendanceType === 'self_reporting' ? 'خوداظهاری' : 'ثبت نماینده'}</span>
-                          {roomLabel && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate">{roomLabel}</span>
-                            </>
-                          )}
-                        </div>
                       </div>
+                    </div>
 
-                      {/* Clean Status Summary Ribbon */}
+                    {/* Visual Status Telemetry Zone */}
+                    <div className="relative pt-1">
                       {st.statusKey === 'recorded' && (
-                        <div className={cn("grid grid-cols-3 divide-x divide-slate-200/70 py-1.5 rounded-xl border text-center text-[10.5px] font-bold font-mono tabular-nums", st.stripBg)}>
-                          <div className="text-emerald-700"><span className="font-vazir font-medium text-slate-500">حاضر </span>{st.presentCount}</div>
-                          <div className="text-rose-600"><span className="font-vazir font-medium text-slate-500">غایب </span>{st.absentCount}</div>
-                          <div className="text-amber-700"><span className="font-vazir font-medium text-slate-500">تاخیر </span>{st.lateCount}</div>
+                        <div className="space-y-2">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-2xl font-mono tabular-nums font-black text-slate-950 leading-none">
+                              {presenceRate}<span className="text-sm font-bold text-slate-400 mr-0.5">٪</span>
+                            </span>
+                            <div className="flex items-center gap-2.5 text-[11px] font-bold font-mono tabular-nums">
+                              <span className="text-emerald-700">{st.presentCount} <span className="font-vazir font-medium text-slate-500">حاضر</span></span>
+                              <span className="text-slate-300">·</span>
+                              <span className={st.absentCount > 0 ? "text-rose-600" : "text-slate-400"}>{st.absentCount} <span className="font-vazir font-medium text-slate-500">غایب</span></span>
+                              <span className="text-slate-300">·</span>
+                              <span className={st.lateCount > 0 ? "text-amber-700" : "text-slate-400"}>{st.lateCount} <span className="font-vazir font-medium text-slate-500">تاخیر</span></span>
+                            </div>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                            {presentPct > 0 && <div className="h-full bg-emerald-500" style={{ width: `${presentPct}%` }} />}
+                            {latePct > 0 && <div className="h-full bg-amber-400" style={{ width: `${latePct}%` }} />}
+                            {absentPct > 0 && <div className="h-full bg-rose-500" style={{ width: `${absentPct}%` }} />}
+                          </div>
                         </div>
                       )}
 
                       {st.statusKey === 'substitute' && (
-                        <div className={cn("py-1.5 px-2.5 rounded-xl border text-[10.5px] font-bold truncate", st.stripBg)}>
-                          جایگزین: {st.substituteName}
+                        <div className="py-2 px-3 rounded-xl bg-sky-50/70 text-sky-900 text-xs font-bold truncate" title={st.notes || st.substituteName}>
+                          استاد جایگزین: {st.substituteName}
                         </div>
                       )}
 
                       {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
-                        <div className={cn("py-1.5 px-2.5 rounded-xl border text-[10.5px] font-semibold truncate", st.stripBg)} title={st.description}>
+                        <div className="py-2 px-3 rounded-xl bg-amber-50/70 text-amber-900 text-xs font-semibold truncate" title={st.description}>
                           {st.description}
                         </div>
                       )}
 
                       {st.statusKey === 'pending' && (
-                        <div className={cn("py-1.5 text-center rounded-xl border text-[10.5px] font-bold", st.stripBg)}>
-                          {kind === 'self_reporting' ? 'در انتظار خوداظهاری طلاب' : 'در انتظار ثبت حضور و غیاب'}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-rose-600">
+                            <span>{kind === 'self_reporting' ? 'در انتظار ثبت خوداظهاری طلاب' : 'در انتظار ثبت حضور و غیاب جلسه'}</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-rose-100/80 overflow-hidden" />
                         </div>
                       )}
+                    </div>
 
-                      {/* Action Buttons */}
-                      <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedProgramId(prog.id);
-                            setActiveTab('record');
-                          }}
-                          className="flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-black bg-slate-900 hover:bg-indigo-700 text-white transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
-                          title={kind === 'self_reporting' ? 'مشاهده آمار و جزئیات خوداظهاری' : 'ثبت و ویرایش کامل'}
-                        >
-                          <CheckSquare size={12} className="shrink-0" />
-                          <span className="truncate">{kind === 'self_reporting' ? 'مشاهده و مدیریت' : 'ثبت و ویرایش'}</span>
-                        </button>
+                    {/* Footer Action Bar */}
+                    <div className="relative flex items-center gap-2 pt-3 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={openRecord}
+                        className="flex-1 py-2 px-3 rounded-xl text-xs font-black bg-slate-950 hover:bg-indigo-700 text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+                      >
+                        <CheckSquare size={13} className="shrink-0" />
+                        <span>{kind === 'self_reporting' ? 'مشاهده و مدیریت' : 'ثبت و ویرایش جلسه'}</span>
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                          className="py-1.5 px-2.5 rounded-xl text-[10.5px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98] shrink-0"
-                          title="تغییر سریع وضعیت"
-                        >
-                          <SlidersHorizontal size={12} className="shrink-0" />
-                          <span className="truncate">وضعیت</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
+                        className="py-2 px-3 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] shrink-0"
+                        title="تغییر سریع وضعیت"
+                      >
+                        <SlidersHorizontal size={13} className="shrink-0" />
+                        <span>وضعیت</span>
+                      </button>
                     </div>
                   </div>
                 );
               };
 
+              const gridClasses = isCompactView
+                ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-2.5"
+                : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5";
+
               return (
-                <>
+                <div className="space-y-6 pt-1">
                   {/* SECTION 1: ACADEMIC CLASSES */}
                   {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'academic') && academicProgs.length > 0 && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
                         <div className="flex items-center gap-2">
-                          <GraduationCap size={17} className="text-indigo-600" />
-                          <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌های درسی و آموزشی اصلی</h3>
+                          <h3 className="text-xs sm:text-[13px] font-black text-slate-900">کلاس‌های درسی و آموزشی اصلی</h3>
                           <span className="text-xs text-slate-400 font-bold font-mono tabular-nums">· {academicProgs.length}</span>
                         </div>
+                        {isCompactView && (
+                          <span className="text-[10.5px] text-slate-400 font-medium hidden sm:inline">
+                            کلیک روی نام نماینده = کپی شماره همراه
+                          </span>
+                        )}
                       </div>
-
-                      <div className={cn(
-                        "grid gap-3",
-                        isCompactView 
-                          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
-                          : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                      )}>
+                      <div className={gridClasses}>
                         {academicProgs.map(prog => renderClassStatusCard(prog, 'academic'))}
                       </div>
-                    </div>
+                    </section>
                   )}
 
                   {/* SECTION 2: COUNSELING CLASSES */}
                   {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'counseling') && counselingProgs.length > 0 && (
-                    <div className="space-y-3 pt-4 border-t border-slate-200">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
                         <div className="flex items-center gap-2">
-                          <Sparkles size={17} className="text-amber-600" />
-                          <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌ها و جلسات مشاوره و تربیتی</h3>
+                          <h3 className="text-xs sm:text-[13px] font-black text-slate-900">کلاس‌ها و جلسات مشاوره و تربیتی</h3>
                           <span className="text-xs text-slate-400 font-bold font-mono tabular-nums">· {counselingProgs.length}</span>
                         </div>
                       </div>
-
-                      <div className={cn(
-                        "grid gap-3",
-                        isCompactView 
-                          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
-                          : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                      )}>
+                      <div className={gridClasses}>
                         {counselingProgs.map(prog => renderClassStatusCard(prog, 'counseling'))}
                       </div>
-                    </div>
+                    </section>
                   )}
 
                   {/* SECTION 3: SELF-REPORTING CLASSES */}
                   {selfReportingProgs.length > 0 && (
-                    <div className="space-y-3 pt-4 border-t border-slate-200">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-2 gap-2 flex-wrap">
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-200/80 pb-2 gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
-                          <UserCheck size={17} className="text-emerald-600" />
-                          <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌های با ثبت خوداظهاری توسط طلاب</h3>
+                          <h3 className="text-xs sm:text-[13px] font-black text-slate-900">کلاس‌های خوداظهاری طلاب</h3>
                           <span className="text-xs text-slate-400 font-bold font-mono tabular-nums">· {selfReportingProgs.length}</span>
                         </div>
-                        <span className="text-[11px] text-emerald-700 font-medium">
-                          ثبت حضور مستقیم در پنل شخصی هر طلبه
+                        <span className="text-[11px] text-slate-400 font-medium">
+                          ثبت مستقیم از پنل شخصی هر طلبه
                         </span>
                       </div>
-
-                      <div className={cn(
-                        "grid gap-3",
-                        isCompactView 
-                          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
-                          : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                      )}>
+                      <div className={gridClasses}>
                         {selfReportingProgs.map(prog => renderClassStatusCard(prog, 'self_reporting'))}
                       </div>
-                    </div>
+                    </section>
                   )}
-                </>
+                </div>
               );
             })()}
           </div>
