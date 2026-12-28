@@ -157,6 +157,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
     return saved === null ? true : saved === 'true';
   });
   const [copiedRepKey, setCopiedRepKey] = useState<string | null>(null);
+  const [copiedTeacherKey, setCopiedTeacherKey] = useState<string | null>(null);
 
   // Quick Class Status Card Change Modal
   const [quickStatusModal, setQuickStatusModal] = useState<{ prog: any; initialMode?: string } | null>(null);
@@ -673,6 +674,114 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
         setCopiedRepKey(prog.id);
         setTimeout(() => setCopiedRepKey(prev => (prev === prog.id ? null : prev)), 1800);
         showToast(`شماره همراه ${name} (${phone}) کپی شد.`);
+      } catch {
+        showToast(`امکان کپی خودکار نبود — شماره: ${phone}`);
+      }
+    };
+    void doCopy();
+  };
+
+  const getProgramTeacherInfo = (p: any): { name: string; phone: string } => {
+    const name = getProgramTeacherName(p);
+    if (!p) return { name, phone: '' };
+
+    const stripTitles = (val: string) =>
+      String(val || '')
+        .replace(/حجت\s*الاسلام\s*(و\s*المسلمین)?/g, '')
+        .replace(/آیت\s*الله/g, '')
+        .replace(/استاد|آقای|شیخ|دکتر|حاج/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const pickPhone = (obj: any): string => {
+      if (!obj) return '';
+      return String(obj.phoneNumber || obj.mobile || obj.phone || obj.homePhone || '').trim();
+    };
+
+    const directPhone = pickPhone({
+      phoneNumber: p.teacherPhone || p.teacherMobile || p.teacherPhoneNumber
+    });
+    if (directPhone) return { name, phone: directPhone };
+
+    const targetId = p.teacherId || p.teacher_id || p.teacher;
+    const normName = stripTitles(name);
+
+    const matchedTeacher = teachers.find((t: any) => {
+      if (targetId && (String(t.id) === String(targetId) || String(t.teacherCode) === String(targetId))) {
+        return true;
+      }
+      const tFull = String(t.fullName || t.name || `${t.firstName || ''} ${t.lastName || ''}`).trim();
+      if (tFull && name && tFull === name) return true;
+      const normT = stripTitles(tFull);
+      if (normT && normName && (normT === normName || (normName.length >= 4 && (normT.includes(normName) || normName.includes(normT))))) {
+        return true;
+      }
+      return false;
+    });
+
+    if (matchedTeacher) {
+      const ph = pickPhone(matchedTeacher);
+      if (ph) return { name, phone: ph };
+    }
+
+    const matchedUser = users.find((u: any) => {
+      if (targetId && String(u.id) === String(targetId)) return true;
+      const uFull = String(u.fullName || u.name || '').trim();
+      if (uFull && name && uFull === name) return true;
+      const normU = stripTitles(uFull);
+      return Boolean(normU && normName && normU === normName);
+    });
+
+    if (matchedUser) {
+      const ph = pickPhone(matchedUser);
+      if (ph) return { name, phone: ph };
+    }
+
+    return { name, phone: '' };
+  };
+
+  const getProgramTimeLabel = (p: any): string => {
+    if (!p) return '';
+    const toFa = (v: string) => v.replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+    const cleanTime = (t: any) => {
+      if (!t) return '';
+      return String(t).trim().replace(/\s+/g, ' ');
+    };
+    const start = cleanTime(p.startTime || p.timeStart);
+    const end = cleanTime(p.endTime || p.timeEnd);
+    if (start && end) return toFa(`${start} – ${end}`);
+    if (start) return toFa(start);
+    const rawTime = cleanTime(p.time || p.timeSlot || p.scheduleTime);
+    if (rawTime) return toFa(rawTime.replace(/\s*(تا|-)\s*/g, ' – '));
+    return '';
+  };
+
+  const handleCopyTeacherPhone = (prog: any, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const { name, phone } = getProgramTeacherInfo(prog);
+    if (!phone) {
+      showToast(`شماره همراهی برای مدرس «${name}» ثبت نشده است.`);
+      return;
+    }
+
+    const doCopy = async () => {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(phone);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = phone;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        setCopiedTeacherKey(prog.id);
+        setTimeout(() => setCopiedTeacherKey(prev => (prev === prog.id ? null : prev)), 1800);
+        showToast(`شماره مدرس ${name} (${phone}) کپی شد.`);
       } catch {
         showToast(`امکان کپی خودکار نبود — شماره: ${phone}`);
       }
@@ -3517,7 +3626,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
           return currentDayName !== 'جمعه' && currentDayName !== 'پنج‌شنبه';
         });
 
-        // Crisp status dot helper (subtle, refined, respects reduced motion)
+        // Crisp status dot helper (zero pink, high-contrast executive colors)
         const renderStatusLamp = (
           statusKey: 'recorded' | 'substitute' | 'cancelled' | 'holiday' | 'pending',
           size: 'sm' | 'md' = 'md'
@@ -3525,15 +3634,15 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
           const dim = size === 'sm' ? 'h-2 w-2' : 'h-2.5 w-2.5';
           const core =
             statusKey === 'recorded'
-              ? 'bg-emerald-500'
+              ? 'bg-emerald-400'
               : statusKey === 'substitute'
-              ? 'bg-sky-500'
+              ? 'bg-sky-400'
               : statusKey === 'cancelled' || statusKey === 'holiday'
-              ? 'bg-amber-500'
-              : 'bg-rose-500';
+              ? 'bg-amber-400'
+              : 'bg-red-500';
           const ring =
             statusKey === 'pending'
-              ? 'bg-rose-400/75 animate-ping motion-reduce:animate-none'
+              ? 'bg-red-500/70 animate-ping motion-reduce:animate-none'
               : '';
 
           return (
@@ -3544,7 +3653,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
           );
         };
 
-        // Card status resolver — crisp tonal surfaces, top accent strips, and graphic tokens (zero murky corner glow)
+        // Executive architectural status tokens — crisp white body, dark charcoal header bar, zero pink/pastel
         const getStatusCardData = (prog: any) => {
           const hol = getHolidayForDate(selectedDate);
           const rec = getConsolidatedSessionLog(attendanceRecords, prog.id, selectedDate, prog.title);
@@ -3557,11 +3666,12 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 statusKey: 'cancelled' as const,
                 badgeText: rec.isPaidCancellation ? 'تعطیل · با حق‌الزحمه' : 'تعطیل',
                 shortLabel: 'تعطیل',
-                labelColor: 'text-amber-800',
-                cardSurface: 'bg-gradient-to-b from-amber-50/85 via-amber-50/20 to-white border-amber-200/90 hover:border-amber-400 hover:shadow-[0_14px_28px_-14px_rgba(245,158,11,0.38)]',
-                topStrip: 'from-amber-400 via-orange-400 to-amber-500',
-                iconTile: 'bg-amber-100/90 text-amber-700 border-amber-200/80',
-                ringStroke: '#f59e0b',
+                headerBg: 'bg-gradient-to-l from-stone-950 via-stone-900 to-amber-950',
+                headerText: 'text-amber-300',
+                cardBorder: 'border-slate-300/85 hover:border-amber-600 hover:shadow-[0_14px_28px_-14px_rgba(15,23,42,0.34)]',
+                accentLine: 'bg-amber-500',
+                iconTile: 'bg-stone-900 text-amber-400 border-stone-800',
+                ringStroke: '#d97706',
                 description: `${typePrefix}${rec.cancellationReason || 'عدم تشکیل جلسه'}${paidTag}`,
                 isPaid: Boolean(rec.isPaidCancellation),
                 presentCount: 0,
@@ -3578,11 +3688,12 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 statusKey: 'substitute' as const,
                 badgeText: 'استاد جایگزین',
                 shortLabel: 'جایگزین',
-                labelColor: 'text-sky-800',
-                cardSurface: 'bg-gradient-to-b from-sky-50/85 via-sky-50/20 to-white border-sky-200/90 hover:border-sky-400 hover:shadow-[0_14px_28px_-14px_rgba(14,165,233,0.38)]',
-                topStrip: 'from-sky-400 via-cyan-500 to-blue-500',
-                iconTile: 'bg-sky-100/90 text-sky-700 border-sky-200/80',
-                ringStroke: '#0ea5e9',
+                headerBg: 'bg-gradient-to-l from-slate-950 via-slate-900 to-sky-950',
+                headerText: 'text-sky-300',
+                cardBorder: 'border-slate-300/85 hover:border-sky-600 hover:shadow-[0_14px_28px_-14px_rgba(15,23,42,0.34)]',
+                accentLine: 'bg-sky-500',
+                iconTile: 'bg-slate-900 text-sky-400 border-slate-800',
+                ringStroke: '#0284c7',
                 substituteName: rec.substituteTeacherName || 'تعیین نشده',
                 notes: rec.substituteTeacherNotes || '',
                 description: '',
@@ -3609,11 +3720,12 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
               statusKey: 'recorded' as const,
               badgeText: 'ثبت‌شده',
               shortLabel: 'ثبت‌شده',
-              labelColor: 'text-emerald-800',
-              cardSurface: 'bg-gradient-to-b from-emerald-50/80 via-emerald-50/15 to-white border-emerald-200/85 hover:border-emerald-400 hover:shadow-[0_14px_28px_-14px_rgba(16,185,129,0.36)]',
-              topStrip: 'from-emerald-400 via-teal-500 to-emerald-500',
-              iconTile: 'bg-emerald-100/90 text-emerald-700 border-emerald-200/80',
-              ringStroke: '#10b981',
+              headerBg: 'bg-gradient-to-l from-slate-950 via-slate-900 to-emerald-950',
+              headerText: 'text-emerald-300',
+              cardBorder: 'border-slate-300/85 hover:border-emerald-600 hover:shadow-[0_14px_28px_-14px_rgba(15,23,42,0.32)]',
+              accentLine: 'bg-emerald-500',
+              iconTile: 'bg-emerald-950 text-emerald-300 border-emerald-900',
+              ringStroke: '#059669',
               presentCount,
               absentCount,
               lateCount,
@@ -3630,11 +3742,12 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
               statusKey: 'holiday' as const,
               badgeText: hol.isPaidHoliday ? 'تعطیل · با حق‌الزحمه' : 'تعطیل تقویمی',
               shortLabel: 'تعطیل',
-              labelColor: 'text-amber-800',
-              cardSurface: 'bg-gradient-to-b from-amber-50/85 via-amber-50/20 to-white border-amber-200/90 hover:border-amber-400 hover:shadow-[0_14px_28px_-14px_rgba(245,158,11,0.38)]',
-              topStrip: 'from-amber-400 via-orange-400 to-amber-500',
-              iconTile: 'bg-amber-100/90 text-amber-700 border-amber-200/80',
-              ringStroke: '#f59e0b',
+              headerBg: 'bg-gradient-to-l from-stone-950 via-stone-900 to-amber-950',
+              headerText: 'text-amber-300',
+              cardBorder: 'border-slate-300/85 hover:border-amber-600 hover:shadow-[0_14px_28px_-14px_rgba(15,23,42,0.34)]',
+              accentLine: 'bg-amber-500',
+              iconTile: 'bg-stone-900 text-amber-400 border-stone-800',
+              ringStroke: '#d97706',
               description: hol.title,
               isPaid: Boolean(hol.isPaidHoliday),
               presentCount: 0,
@@ -3650,11 +3763,12 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
             statusKey: 'pending' as const,
             badgeText: 'ثبت‌نشده',
             shortLabel: 'ثبت‌نشده',
-            labelColor: 'text-rose-700',
-            cardSurface: 'bg-gradient-to-b from-rose-50/85 via-rose-50/20 to-white border-rose-200/90 hover:border-rose-400 hover:shadow-[0_14px_28px_-14px_rgba(244,63,94,0.36)]',
-            topStrip: 'from-rose-400 via-pink-500 to-rose-500',
-            iconTile: 'bg-rose-100/90 text-rose-600 border-rose-200/80',
-            ringStroke: '#f43f5e',
+            headerBg: 'bg-gradient-to-l from-slate-950 via-slate-900 to-red-950',
+            headerText: 'text-red-400',
+            cardBorder: 'border-slate-300/90 hover:border-red-700 hover:shadow-[0_14px_28px_-14px_rgba(15,23,42,0.36)]',
+            accentLine: 'bg-red-700',
+            iconTile: 'bg-slate-900 text-red-400 border-red-900/50',
+            ringStroke: '#b91c1c',
             description: '',
             isPaid: false,
             presentCount: 0,
@@ -3809,11 +3923,11 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 {/* Tactile Status Filter Tiles */}
                 <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin shrink-0">
                   {[
-                    { key: 'all' as const, label: 'همه', count: basePrograms.length, lamp: null, idleClass: 'bg-slate-100/80 text-slate-700 border-slate-200 hover:bg-slate-200/70', activeClass: 'bg-slate-950 text-white border-slate-950 shadow-sm' },
-                    { key: 'recorded' as const, label: 'ثبت‌شده', count: totalRec, lamp: 'recorded' as const, idleClass: 'bg-emerald-50/70 text-emerald-800 border-emerald-200/90 hover:bg-emerald-100/70', activeClass: 'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-500/25' },
-                    { key: 'substitute' as const, label: 'جایگزین', count: totalSub, lamp: 'substitute' as const, idleClass: 'bg-sky-50/70 text-sky-800 border-sky-200/90 hover:bg-sky-100/70', activeClass: 'bg-sky-600 text-white border-sky-600 shadow-sm shadow-sky-500/25' },
-                    { key: 'cancelled' as const, label: 'تعطیل', count: totalCanc, lamp: 'cancelled' as const, idleClass: 'bg-amber-50/80 text-amber-800 border-amber-200/90 hover:bg-amber-100/80', activeClass: 'bg-amber-500 text-white border-amber-500 shadow-sm shadow-amber-500/25' },
-                    { key: 'pending' as const, label: 'ثبت‌نشده', count: totalPend, lamp: 'pending' as const, idleClass: 'bg-rose-50/80 text-rose-700 border-rose-200/90 hover:bg-rose-100/80', activeClass: 'bg-rose-600 text-white border-rose-600 shadow-sm shadow-rose-500/25' }
+                    { key: 'all' as const, label: 'همه', count: basePrograms.length, dot: null, idleClass: 'bg-slate-100 text-slate-800 border-slate-300/80 hover:bg-slate-200/80', activeClass: 'bg-slate-950 text-white border-slate-950 shadow-sm' },
+                    { key: 'recorded' as const, label: 'ثبت‌شده', count: totalRec, dot: 'bg-emerald-600', idleClass: 'bg-white text-emerald-900 border-slate-300/80 hover:border-emerald-600 hover:bg-emerald-50/50', activeClass: 'bg-emerald-700 text-white border-emerald-700 shadow-sm' },
+                    { key: 'substitute' as const, label: 'جایگزین', count: totalSub, dot: 'bg-sky-600', idleClass: 'bg-white text-sky-900 border-slate-300/80 hover:border-sky-600 hover:bg-sky-50/50', activeClass: 'bg-sky-700 text-white border-sky-700 shadow-sm' },
+                    { key: 'cancelled' as const, label: 'تعطیل', count: totalCanc, dot: 'bg-amber-600', idleClass: 'bg-white text-amber-900 border-slate-300/80 hover:border-amber-600 hover:bg-amber-50/50', activeClass: 'bg-amber-600 text-white border-amber-600 shadow-sm' },
+                    { key: 'pending' as const, label: 'ثبت‌نشده', count: totalPend, dot: 'bg-red-700', idleClass: 'bg-white text-red-900 border-slate-300/80 hover:border-red-700 hover:bg-red-50/50', activeClass: 'bg-red-800 text-white border-red-800 shadow-sm' }
                   ].map(chip => {
                     const isActive = classStatusColorFilter === chip.key;
                     return (
@@ -3823,16 +3937,16 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                         whileTap={{ scale: 0.96 }}
                         onClick={() => setClassStatusColorFilter(chip.key === 'all' ? 'all' : (isActive ? 'all' : chip.key))}
                         className={cn(
-                          "px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0",
+                          "px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0",
                           isActive ? chip.activeClass : chip.idleClass
                         )}
                       >
-                        {chip.lamp && !isActive && renderStatusLamp(chip.lamp, 'sm')}
+                        {chip.dot && !isActive && <span className={cn('h-2 w-2 rounded-full shrink-0', chip.dot)} aria-hidden="true" />}
                         <span>{chip.label}</span>
                         <span
                           className={cn(
-                            "font-mono tabular-nums font-black px-1.5 py-0.5 rounded-md text-[10px] leading-none",
-                            isActive ? "bg-white/20 text-white" : "bg-white/80 text-slate-900"
+                            "font-mono tabular-nums font-black px-1.5 py-0.5 rounded text-[10px] leading-none",
+                            isActive ? "bg-white/20 text-white" : "bg-slate-100 text-slate-900"
                           )}
                         >
                           {chip.count}
@@ -3845,37 +3959,37 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
 
               {/* Animated Full-Width Daily Status Distribution Bar */}
               {basePrograms.length > 0 && (
-                <div className="h-1.5 w-full bg-slate-100 flex overflow-hidden" aria-hidden="true">
+                <div className="h-1.5 w-full bg-slate-200 flex overflow-hidden" aria-hidden="true">
                   {totalRec > 0 && (
                     <motion.div
-                      className="h-full bg-gradient-to-l from-emerald-500 to-teal-400 origin-right"
+                      className="h-full bg-emerald-600 origin-right"
                       initial={{ width: 0 }}
                       animate={{ width: `${(totalRec / basePrograms.length) * 100}%` }}
-                      transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
                   {totalSub > 0 && (
                     <motion.div
-                      className="h-full bg-gradient-to-l from-sky-500 to-cyan-400 origin-right"
+                      className="h-full bg-sky-600 origin-right"
                       initial={{ width: 0 }}
                       animate={{ width: `${(totalSub / basePrograms.length) * 100}%` }}
-                      transition={{ duration: 0.55, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.5, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
                   {totalCanc > 0 && (
                     <motion.div
-                      className="h-full bg-gradient-to-l from-amber-400 to-orange-400 origin-right"
+                      className="h-full bg-amber-500 origin-right"
                       initial={{ width: 0 }}
                       animate={{ width: `${(totalCanc / basePrograms.length) * 100}%` }}
-                      transition={{ duration: 0.55, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.5, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
                   {totalPend > 0 && (
                     <motion.div
-                      className="h-full bg-gradient-to-l from-rose-500 to-pink-400 origin-right"
+                      className="h-full bg-red-700 origin-right"
                       initial={{ width: 0 }}
                       animate={{ width: `${(totalPend / basePrograms.length) * 100}%` }}
-                      transition={{ duration: 0.55, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.5, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
                 </div>
@@ -4060,8 +4174,8 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 iconTileClass: string,
                 size: 'sm' | 'md' = 'sm'
               ) => {
-                const box = size === 'sm' ? 'h-8 w-8 rounded-xl' : 'h-11 w-11 rounded-2xl';
-                const iconSize = size === 'sm' ? 15 : 19;
+                const box = size === 'sm' ? 'h-9 w-9 rounded-lg' : 'h-12 w-12 rounded-xl';
+                const iconSize = size === 'sm' ? 16 : 20;
                 const IconComp =
                   statusKey === 'substitute'
                     ? UserCheck2
@@ -4072,7 +4186,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                     : CheckCircle2;
 
                 return (
-                  <div className={cn("border flex items-center justify-center shrink-0 shadow-2xs", box, iconTileClass)}>
+                  <div className={cn("border flex items-center justify-center shrink-0 shadow-xs", box, iconTileClass)}>
                     <IconComp size={iconSize} strokeWidth={2.2} />
                   </div>
                 );
@@ -4090,222 +4204,267 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 const latePct = totalAtt > 0 ? (st.lateCount / totalAtt) * 100 : 0;
                 const absentPct = totalAtt > 0 ? (st.absentCount / totalAtt) * 100 : 0;
                 const teacherLabel = kind === 'counseling' ? 'مشاور' : 'استاد';
-                const teacherName = getProgramTeacherName(prog);
+                const teacherInfo = getProgramTeacherInfo(prog);
+                const timeLabel = getProgramTimeLabel(prog);
                 const gradeLabel = prog.grade || (kind === 'counseling' ? 'مشاوره' : kind === 'self_reporting' ? 'خوداظهاری' : 'عمومی');
-                const roomLabel = prog.classroomTitle || prog.location || '';
+                const roomLabel = prog.classroomTitle || prog.location || prog.madrasRoom || '';
                 const repInfo = kind === 'self_reporting' ? { name: '', phone: '' } : getProgramRepInfo(prog);
-                const isCopied = copiedRepKey === prog.id;
-                const staggerDelay = Math.min(animIndex * 0.025, 0.25);
+                const isRepCopied = copiedRepKey === prog.id;
+                const isTeacherCopied = copiedTeacherKey === prog.id;
+                const staggerDelay = Math.min(animIndex * 0.022, 0.22);
 
                 const openRecord = () => {
                   setSelectedProgramId(prog.id);
                   setActiveTab('record');
                 };
 
-                // COMPACT MODE (DEFAULT) — Graphical Motion Tile with Top Status Bar & Animated SVG Ring
+                // COMPACT MODE (DEFAULT) — Machined Charcoal-Header Architectural Instrument Card
                 if (isCompactView) {
                   return (
                     <motion.div
                       key={`${selectedDate}-${prog.id}`}
-                      initial={{ opacity: 0, y: 12, scale: 0.97 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      whileHover={{ y: -4 }}
-                      whileTap={{ scale: 0.985 }}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      whileHover={{ y: -3 }}
+                      whileTap={{ scale: 0.99 }}
                       transition={{
-                        duration: 0.28,
+                        duration: 0.24,
                         delay: staggerDelay,
                         ease: [0.16, 1, 0.3, 1],
-                        y: { type: 'spring', stiffness: 420, damping: 28 }
+                        y: { type: 'spring', stiffness: 460, damping: 30 }
                       }}
                       role="button"
                       tabIndex={0}
                       onClick={openRecord}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRecord(); } }}
                       className={cn(
-                        "group relative rounded-2xl border overflow-hidden flex flex-col justify-between gap-2.5 text-right cursor-pointer shadow-[0_2px_10px_-6px_rgba(15,23,42,0.12)] transition-[border-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
-                        st.cardSurface
+                        "group relative rounded-xl bg-white border overflow-hidden flex flex-col justify-between text-right cursor-pointer shadow-[0_2px_8px_-4px_rgba(15,23,42,0.14)] transition-[border-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900",
+                        st.cardBorder
                       )}
                     >
-                      {/* Crisp Top Status Accent Ribbon */}
-                      <div className={cn("h-1.5 w-full bg-gradient-to-l shrink-0", st.topStrip)} aria-hidden="true" />
+                      {/* Dark Charcoal Instrument Header Bar: Status + Class Time */}
+                      <div className={cn("px-2.5 py-1.5 flex items-center justify-between gap-2 text-white", st.headerBg)}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {renderStatusLamp(st.statusKey, 'sm')}
+                          <span className={cn("text-[10px] font-black truncate tracking-tight", st.headerText)}>
+                            {st.shortLabel}
+                          </span>
+                          {st.isPaid && (
+                            <span className="text-[9px] font-black text-emerald-300 shrink-0" title="با حق‌الزحمه">
+                              · حق‌الزحمه
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums font-bold text-slate-200 shrink-0 whitespace-nowrap"
+                          title={timeLabel ? `ساعت برگزاری: ${timeLabel}` : 'ساعت برگزاری ثبت نشده'}
+                        >
+                          <Clock size={10} className="text-slate-400 shrink-0" />
+                          <span>{timeLabel || 'نامشخص'}</span>
+                        </span>
+                      </div>
 
-                      <div className="px-3 pb-2.5 flex-1 flex flex-col justify-between gap-2.5">
-                        {/* Header: Status Label + Animated SVG Ring / Geometric Status Emblem */}
+                      {/* Crisp White Body */}
+                      <div className="p-2.5 flex-1 flex flex-col justify-between gap-2.5">
+                        {/* Course Title + Attendance Ring / Sharp Status Icon */}
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {renderStatusLamp(st.statusKey, 'sm')}
-                              <span className={cn("text-[10.5px] font-black truncate", st.labelColor)}>
-                                {st.shortLabel}
-                              </span>
-                              {st.isPaid && (
-                                <span className="text-[9px] font-black text-emerald-700 shrink-0" title="با حق‌الزحمه">
-                                  · حق‌الزحمه
-                                </span>
-                              )}
-                            </div>
                             <h4
-                              className="text-[12.5px] font-black text-slate-950 group-hover:text-indigo-700 transition-colors line-clamp-1 leading-snug"
+                              className="text-[12.5px] font-black text-slate-950 group-hover:text-indigo-800 transition-colors line-clamp-1 leading-snug"
                               title={prog.title}
                             >
                               {prog.title}
                             </h4>
-                            <p className="text-[10.5px] font-medium text-slate-500 truncate" title={`${teacherLabel}: ${teacherName}`}>
-                              {teacherName}
+                            <p className="text-[10.5px] font-bold text-slate-700 truncate" title={`${teacherLabel}: ${teacherInfo.name}`}>
+                              {teacherInfo.name}
                             </p>
+                            {/* Clickable Teacher Phone Number */}
+                            <button
+                              type="button"
+                              onClick={(e) => handleCopyTeacherPhone(prog, e)}
+                              title={teacherInfo.phone ? `کلیک برای کپی شماره مدرس: ${teacherInfo.phone}` : 'شماره همراهی برای مدرس ثبت نشده است'}
+                              className={cn(
+                                "inline-flex items-center gap-1 max-w-full text-[10px] font-mono tabular-nums font-bold rounded px-1 -mr-1 py-0.5 transition-colors cursor-pointer",
+                                isTeacherCopied
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : teacherInfo.phone
+                                  ? "text-slate-600 hover:bg-slate-100 hover:text-slate-950"
+                                  : "text-slate-400 font-vazir font-medium"
+                              )}
+                            >
+                              {isTeacherCopied ? (
+                                <>
+                                  <Check size={10} className="shrink-0 text-emerald-700" />
+                                  <span className="font-vazir">کپی شد</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Phone size={9.5} className="shrink-0 text-slate-400" />
+                                  <span className="truncate" dir="ltr">{teacherInfo.phone || 'بدون شماره'}</span>
+                                </>
+                              )}
+                            </button>
                           </div>
 
-                          {/* Real Visual Graphic Slot */}
                           {st.statusKey === 'recorded'
-                            ? renderMiniRingGauge(presenceRate, st.ringStroke, 36)
+                            ? renderMiniRingGauge(presenceRate, st.ringStroke, 38)
                             : renderStatusGraphicBadge(st.statusKey, st.iconTile, 'sm')}
                         </div>
 
-                        {/* Metric / State Graphic Body */}
+                        {/* Razor-Sharp Status Telemetry Strip */}
                         <div>
                           {st.statusKey === 'recorded' && (
                             <div className="space-y-1.5">
-                              <div className="h-1.5 w-full rounded-full bg-slate-200/70 overflow-hidden flex">
+                              <div className="h-1.5 w-full rounded-sm bg-slate-200 overflow-hidden flex">
                                 {presentPct > 0 && (
                                   <motion.div
-                                    className="h-full bg-emerald-500 origin-right"
+                                    className="h-full bg-emerald-600 origin-right"
                                     initial={{ scaleX: 0 }}
                                     animate={{ scaleX: 1 }}
-                                    transition={{ duration: 0.5, delay: staggerDelay + 0.08, ease: [0.16, 1, 0.3, 1] }}
+                                    transition={{ duration: 0.45, delay: staggerDelay + 0.06, ease: [0.16, 1, 0.3, 1] }}
                                     style={{ width: `${presentPct}%` }}
                                   />
                                 )}
                                 {latePct > 0 && (
                                   <motion.div
-                                    className="h-full bg-amber-400 origin-right"
+                                    className="h-full bg-amber-500 origin-right"
                                     initial={{ scaleX: 0 }}
                                     animate={{ scaleX: 1 }}
-                                    transition={{ duration: 0.5, delay: staggerDelay + 0.14, ease: [0.16, 1, 0.3, 1] }}
+                                    transition={{ duration: 0.45, delay: staggerDelay + 0.11, ease: [0.16, 1, 0.3, 1] }}
                                     style={{ width: `${latePct}%` }}
                                   />
                                 )}
                                 {absentPct > 0 && (
                                   <motion.div
-                                    className="h-full bg-rose-500 origin-right"
+                                    className="h-full bg-red-700 origin-right"
                                     initial={{ scaleX: 0 }}
                                     animate={{ scaleX: 1 }}
-                                    transition={{ duration: 0.5, delay: staggerDelay + 0.2, ease: [0.16, 1, 0.3, 1] }}
+                                    transition={{ duration: 0.45, delay: staggerDelay + 0.16, ease: [0.16, 1, 0.3, 1] }}
                                     style={{ width: `${absentPct}%` }}
                                   />
                                 )}
                               </div>
-                              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-600">
-                                <span className="text-emerald-700 font-black">{st.presentCount}<span className="font-vazir font-medium text-slate-500"> ح</span></span>
-                                <span className={cn("font-black", st.absentCount > 0 ? "text-rose-600" : "text-slate-400")}>{st.absentCount}<span className="font-vazir font-medium text-slate-500"> غ</span></span>
+                              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
+                                <span className="text-emerald-800 font-black">{st.presentCount}<span className="font-vazir font-medium text-slate-500"> ح</span></span>
+                                <span className={cn("font-black", st.absentCount > 0 ? "text-red-700" : "text-slate-400")}>{st.absentCount}<span className="font-vazir font-medium text-slate-500"> غ</span></span>
                                 <span className={cn("font-black", st.lateCount > 0 ? "text-amber-700" : "text-slate-400")}>{st.lateCount}<span className="font-vazir font-medium text-slate-500"> ت</span></span>
                               </div>
                             </div>
                           )}
 
                           {st.statusKey === 'substitute' && (
-                            <div className="rounded-lg bg-sky-100/70 border border-sky-200/70 px-2 py-1 text-[10px] font-bold text-sky-900 truncate" title={`جایگزین: ${st.substituteName}`}>
+                            <div className="rounded-md bg-slate-100 border border-slate-300/80 px-2 py-1 text-[10px] font-bold text-sky-900 truncate" title={`جایگزین: ${st.substituteName}`}>
                               جایگزین: {st.substituteName}
                             </div>
                           )}
 
                           {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
-                            <div className="rounded-lg bg-amber-100/70 border border-amber-200/70 px-2 py-1 text-[10px] font-bold text-amber-900 truncate" title={st.description}>
+                            <div className="rounded-md bg-amber-50 border border-amber-300/80 px-2 py-1 text-[10px] font-bold text-amber-950 truncate" title={st.description}>
                               {st.description}
                             </div>
                           )}
 
                           {st.statusKey === 'pending' && (
-                            <div className="rounded-lg bg-rose-100/60 border border-dashed border-rose-300/90 px-2 py-1 text-[10px] font-bold text-rose-700 flex items-center justify-between">
+                            <div className="rounded-md bg-slate-100 border border-slate-300/90 group-hover:border-red-700 group-hover:bg-red-50/40 transition-colors px-2 py-1 text-[10px] font-black text-slate-800 group-hover:text-red-800 flex items-center justify-between">
                               <span>{kind === 'self_reporting' ? 'منتظر خوداظهاری' : 'ثبت حضور و غیاب'}</span>
                               <ArrowUpLeft size={12} className="transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5" />
                             </div>
                           )}
                         </div>
+                      </div>
 
-                        {/* Footer: Clickable Rep Name (Copies Phone) + Quick Status Trigger */}
-                        <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-200/60">
-                          {kind !== 'self_reporting' ? (
-                            <button
-                              type="button"
-                              onClick={(e) => handleCopyRepPhone(prog, e)}
-                              title={repInfo.phone ? `کلیک برای کپی شماره همراه: ${repInfo.phone}` : 'شماره همراهی برای نماینده ثبت نشده است'}
-                              className={cn(
-                                "min-w-0 inline-flex items-center gap-1 text-[10.5px] font-bold transition-colors cursor-pointer rounded-md px-1.5 -mr-1.5 py-0.5",
-                                isCopied
-                                  ? "text-emerald-800 bg-emerald-100"
-                                  : repInfo.phone
-                                  ? "text-slate-700 hover:text-indigo-700 hover:bg-white/90"
-                                  : "text-slate-400"
-                              )}
-                            >
-                              {isCopied ? (
-                                <>
-                                  <Check size={10.5} className="shrink-0 text-emerald-600" />
-                                  <span className="truncate">کپی شد</span>
-                                </>
-                              ) : (
-                                <>
-                                  <span className="truncate">{repInfo.name}</span>
-                                  {repInfo.phone && (
-                                    <Copy size={9.5} className="shrink-0 text-slate-400 group-hover:text-indigo-500 transition-colors" />
-                                  )}
-                                </>
-                              )}
-                            </button>
-                          ) : (
-                            <span className="text-[10px] font-bold text-emerald-700 truncate">خوداظهاری</span>
-                          )}
-
+                      {/* Recessed Slate Footer: Rep Name (Copy Phone) + Quick Status */}
+                      <div className="px-2.5 py-1.5 bg-slate-100/95 border-t border-slate-200 flex items-center justify-between gap-1.5">
+                        {kind !== 'self_reporting' ? (
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setQuickStatusModal({ prog, initialMode: st.statusKey });
-                            }}
-                            className="h-6 w-6 rounded-lg bg-white/80 hover:bg-slate-900 text-slate-500 hover:text-white border border-slate-200/70 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
-                            title="تغییر سریع وضعیت"
-                            aria-label="تغییر سریع وضعیت"
+                            onClick={(e) => handleCopyRepPhone(prog, e)}
+                            title={repInfo.phone ? `کلیک برای کپی شماره نماینده: ${repInfo.phone}` : 'شماره همراهی برای نماینده ثبت نشده است'}
+                            className={cn(
+                              "min-w-0 inline-flex items-center gap-1 text-[10.5px] font-bold transition-colors cursor-pointer rounded px-1 -mr-1 py-0.5",
+                              isRepCopied
+                                ? "text-emerald-800 bg-emerald-100"
+                                : repInfo.phone
+                                ? "text-slate-700 hover:text-slate-950 hover:bg-white"
+                                : "text-slate-400"
+                            )}
                           >
-                            <SlidersHorizontal size={11.5} />
+                            {isRepCopied ? (
+                              <>
+                                <Check size={10.5} className="shrink-0 text-emerald-700" />
+                                <span className="truncate">کپی شد</span>
+                              </>
+                            ) : (
+                              <>
+                                <User size={10} className="shrink-0 text-slate-400" />
+                                <span className="truncate">{repInfo.name}</span>
+                                {repInfo.phone && (
+                                  <Copy size={9} className="shrink-0 text-slate-400 group-hover:text-slate-700 transition-colors" />
+                                )}
+                              </>
+                            )}
                           </button>
-                        </div>
+                        ) : (
+                          <span className="text-[10px] font-bold text-emerald-800 truncate">خوداظهاری</span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQuickStatusModal({ prog, initialMode: st.statusKey });
+                          }}
+                          className="h-6 w-6 rounded-md bg-white hover:bg-slate-950 text-slate-600 hover:text-white border border-slate-300/80 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                          title="تغییر سریع وضعیت"
+                          aria-label="تغییر سریع وضعیت"
+                        >
+                          <SlidersHorizontal size={11.5} />
+                        </button>
                       </div>
                     </motion.div>
                   );
                 }
 
-                // EXPANDED MODE — Rich Graphical Executive Card with Motion & SVG Gauge
+                // EXPANDED MODE — Executive Dossier Instrument Card
                 return (
                   <motion.div
                     key={`${selectedDate}-${prog.id}`}
-                    initial={{ opacity: 0, y: 14, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    whileHover={{ y: -4 }}
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    whileHover={{ y: -3 }}
                     transition={{
-                      duration: 0.3,
+                      duration: 0.26,
                       delay: staggerDelay,
                       ease: [0.16, 1, 0.3, 1],
-                      y: { type: 'spring', stiffness: 400, damping: 28 }
+                      y: { type: 'spring', stiffness: 420, damping: 30 }
                     }}
                     className={cn(
-                      "group relative rounded-2xl border overflow-hidden flex flex-col justify-between shadow-[0_4px_18px_-10px_rgba(15,23,42,0.16)] transition-[border-color,box-shadow] duration-200",
-                      st.cardSurface
+                      "group relative rounded-xl bg-white border overflow-hidden flex flex-col justify-between shadow-[0_4px_16px_-10px_rgba(15,23,42,0.18)] transition-[border-color,box-shadow] duration-200",
+                      st.cardBorder
                     )}
                   >
-                    {/* Crisp Top Status Gradient Ribbon */}
-                    <div className={cn("h-2 w-full bg-gradient-to-l shrink-0", st.topStrip)} aria-hidden="true" />
+                    {/* Dark Charcoal Instrument Header Strip */}
+                    <div className={cn("px-4 py-2 flex items-center justify-between gap-2 text-white", st.headerBg)}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {renderStatusLamp(st.statusKey, 'md')}
+                        <span className={cn("text-[11.5px] font-black truncate", st.headerText)}>
+                          {st.badgeText}
+                        </span>
+                      </div>
+                      <span
+                        className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums font-bold text-slate-200 shrink-0 whitespace-nowrap"
+                        title={timeLabel ? `ساعت برگزاری: ${timeLabel}` : 'ساعت برگزاری ثبت نشده'}
+                      >
+                        <Clock size={12} className="text-slate-400 shrink-0" />
+                        <span>{timeLabel || 'ساعت نامشخص'}</span>
+                      </span>
+                    </div>
 
                     <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
-                      {/* Header Signal & Location + Graphic Emblem / Gauge */}
+                      {/* Title + Grade/Room + Attendance Gauge */}
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2">
-                            {renderStatusLamp(st.statusKey, 'md')}
-                            <span className={cn("text-xs font-black truncate", st.labelColor)}>
-                              {st.badgeText}
-                            </span>
-                          </div>
-                          <h4 className="text-[15px] font-black text-slate-950 leading-snug line-clamp-1 group-hover:text-indigo-700 transition-colors" title={prog.title}>
+                          <h4 className="text-[15px] font-black text-slate-950 leading-snug line-clamp-1 group-hover:text-indigo-800 transition-colors" title={prog.title}>
                             {prog.title}
                           </h4>
                           <p className="text-[11px] font-semibold text-slate-500 truncate">
@@ -4319,87 +4478,120 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                           : renderStatusGraphicBadge(st.statusKey, st.iconTile, 'md')}
                       </div>
 
-                      {/* Two-Column People Strip */}
-                      <div className="rounded-xl bg-white/80 border border-slate-200/70 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                        <span className="text-slate-700 font-semibold truncate" title={`${teacherLabel}: ${teacherName}`}>
-                          <span className="text-slate-400 font-medium">{teacherLabel}: </span>
-                          {teacherName}
-                        </span>
-
-                        {kind !== 'self_reporting' ? (
+                      {/* Structured Teacher & Representative Contact Block */}
+                      <div className="rounded-lg bg-slate-50 border border-slate-200/90 divide-y divide-slate-200/80 text-xs">
+                        {/* Teacher row with phone */}
+                        <div className="px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="text-slate-800 font-bold truncate" title={`${teacherLabel}: ${teacherInfo.name}`}>
+                            <span className="text-slate-500 font-medium">{teacherLabel}: </span>
+                            {teacherInfo.name}
+                          </span>
                           <button
                             type="button"
-                            onClick={(e) => handleCopyRepPhone(prog, e)}
-                            title={repInfo.phone ? `کلیک برای کپی شماره همراه: ${repInfo.phone}` : 'شماره همراهی برای نماینده ثبت نشده است'}
+                            onClick={(e) => handleCopyTeacherPhone(prog, e)}
+                            title={teacherInfo.phone ? `کلیک برای کپی شماره مدرس: ${teacherInfo.phone}` : 'شماره همراهی ثبت نشده'}
                             className={cn(
-                              "inline-flex items-center gap-1 font-bold transition-colors cursor-pointer shrink-0 max-w-[50%] rounded-lg px-2 py-0.5",
-                              isCopied
-                                ? "text-emerald-800 bg-emerald-100"
-                                : repInfo.phone
-                                ? "text-slate-800 bg-slate-100/80 hover:bg-indigo-50 hover:text-indigo-700"
-                                : "text-slate-400"
+                              "inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono tabular-nums text-[11px] font-bold transition-colors cursor-pointer shrink-0",
+                              isTeacherCopied
+                                ? "bg-emerald-100 text-emerald-800"
+                                : teacherInfo.phone
+                                ? "bg-white border border-slate-300/80 text-slate-800 hover:bg-slate-950 hover:text-white hover:border-slate-950"
+                                : "text-slate-400 font-vazir font-medium"
                             )}
                           >
-                            {isCopied ? (
+                            {isTeacherCopied ? (
                               <>
-                                <Check size={12} className="shrink-0 text-emerald-600" />
-                                <span className="truncate">کپی شد</span>
+                                <Check size={11} className="shrink-0" />
+                                <span className="font-vazir">کپی شد</span>
                               </>
                             ) : (
                               <>
-                                <span className="truncate">{repInfo.name}</span>
-                                {repInfo.phone && <Copy size={11} className="shrink-0 opacity-65" />}
+                                <Phone size={10.5} className="shrink-0 opacity-70" />
+                                <span dir="ltr">{teacherInfo.phone || 'ثبت‌نشده'}</span>
                               </>
                             )}
                           </button>
-                        ) : (
-                          <span className="text-[11px] font-bold text-emerald-700 shrink-0">خوداظهاری</span>
+                        </div>
+
+                        {/* Representative row */}
+                        {kind !== 'self_reporting' && (
+                          <div className="px-3 py-2 flex items-center justify-between gap-2">
+                            <span className="text-slate-700 font-semibold truncate">
+                              <span className="text-slate-500 font-medium">نماینده: </span>
+                              {repInfo.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => handleCopyRepPhone(prog, e)}
+                              title={repInfo.phone ? `کلیک برای کپی شماره نماینده: ${repInfo.phone}` : 'شماره همراهی ثبت نشده'}
+                              className={cn(
+                                "inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono tabular-nums text-[11px] font-bold transition-colors cursor-pointer shrink-0",
+                                isRepCopied
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : repInfo.phone
+                                  ? "bg-white border border-slate-300/80 text-slate-700 hover:bg-slate-950 hover:text-white hover:border-slate-950"
+                                  : "text-slate-400 font-vazir font-medium"
+                              )}
+                            >
+                              {isRepCopied ? (
+                                <>
+                                  <Check size={11} className="shrink-0" />
+                                  <span className="font-vazir">کپی شد</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={10.5} className="shrink-0 opacity-70" />
+                                  <span dir="ltr">{repInfo.phone || 'ثبت‌نشده'}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         )}
                       </div>
 
-                      {/* Visual Status Telemetry Zone */}
+                      {/* Razor-Sharp Telemetry Zone */}
                       <div>
                         {st.statusKey === 'recorded' && (
                           <div className="space-y-2">
                             <div className="grid grid-cols-3 gap-1.5 text-center">
-                              <div className="rounded-xl bg-emerald-50/90 border border-emerald-200/70 py-1.5">
+                              <div className="rounded-lg bg-slate-50 border border-slate-200 py-1.5">
                                 <div className="text-sm font-mono tabular-nums font-black text-emerald-700">{st.presentCount}</div>
-                                <div className="text-[10px] font-bold text-emerald-800/75">حاضر</div>
+                                <div className="text-[10px] font-bold text-slate-600">حاضر</div>
                               </div>
-                              <div className="rounded-xl bg-rose-50/90 border border-rose-200/70 py-1.5">
-                                <div className={cn("text-sm font-mono tabular-nums font-black", st.absentCount > 0 ? "text-rose-600" : "text-slate-400")}>{st.absentCount}</div>
-                                <div className="text-[10px] font-bold text-rose-800/75">غایب</div>
+                              <div className="rounded-lg bg-slate-50 border border-slate-200 py-1.5">
+                                <div className={cn("text-sm font-mono tabular-nums font-black", st.absentCount > 0 ? "text-red-700" : "text-slate-400")}>{st.absentCount}</div>
+                                <div className="text-[10px] font-bold text-slate-600">غایب</div>
                               </div>
-                              <div className="rounded-xl bg-amber-50/90 border border-amber-200/70 py-1.5">
+                              <div className="rounded-lg bg-slate-50 border border-slate-200 py-1.5">
                                 <div className={cn("text-sm font-mono tabular-nums font-black", st.lateCount > 0 ? "text-amber-700" : "text-slate-400")}>{st.lateCount}</div>
-                                <div className="text-[10px] font-bold text-amber-800/75">تاخیر</div>
+                                <div className="text-[10px] font-bold text-slate-600">تاخیر</div>
                               </div>
                             </div>
-                            <div className="h-2 w-full rounded-full bg-slate-200/70 overflow-hidden flex">
+                            <div className="h-2 w-full rounded-sm bg-slate-200 overflow-hidden flex">
                               {presentPct > 0 && (
                                 <motion.div
-                                  className="h-full bg-gradient-to-l from-emerald-500 to-teal-400 origin-right"
+                                  className="h-full bg-emerald-600 origin-right"
                                   initial={{ scaleX: 0 }}
                                   animate={{ scaleX: 1 }}
-                                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                                  transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                                   style={{ width: `${presentPct}%` }}
                                 />
                               )}
                               {latePct > 0 && (
                                 <motion.div
-                                  className="h-full bg-amber-400 origin-right"
+                                  className="h-full bg-amber-500 origin-right"
                                   initial={{ scaleX: 0 }}
                                   animate={{ scaleX: 1 }}
-                                  transition={{ duration: 0.55, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                                  transition={{ duration: 0.5, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
                                   style={{ width: `${latePct}%` }}
                                 />
                               )}
                               {absentPct > 0 && (
                                 <motion.div
-                                  className="h-full bg-rose-500 origin-right"
+                                  className="h-full bg-red-700 origin-right"
                                   initial={{ scaleX: 0 }}
                                   animate={{ scaleX: 1 }}
-                                  transition={{ duration: 0.55, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                                  transition={{ duration: 0.5, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
                                   style={{ width: `${absentPct}%` }}
                                 />
                               )}
@@ -4408,53 +4600,53 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                         )}
 
                         {st.statusKey === 'substitute' && (
-                          <div className="py-2.5 px-3 rounded-xl bg-sky-100/80 border border-sky-200/80 text-sky-900 text-xs font-bold truncate" title={st.notes || st.substituteName}>
+                          <div className="py-2 px-3 rounded-lg bg-slate-100 border border-slate-300 text-sky-900 text-xs font-bold truncate" title={st.notes || st.substituteName}>
                             استاد جایگزین: {st.substituteName}
                           </div>
                         )}
 
                         {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
-                          <div className="py-2.5 px-3 rounded-xl bg-amber-100/80 border border-amber-200/80 text-amber-950 text-xs font-bold truncate" title={st.description}>
+                          <div className="py-2 px-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold truncate" title={st.description}>
                             {st.description}
                           </div>
                         )}
 
                         {st.statusKey === 'pending' && (
-                          <div className="py-2.5 px-3 rounded-xl bg-rose-100/65 border border-dashed border-rose-300 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
-                            <span>{kind === 'self_reporting' ? 'در انتظار ثبت خوداظهاری طلاب' : 'هنوز حضور و غیاب این جلسه ثبت نشده'}</span>
-                            <ArrowUpLeft size={14} className="shrink-0 transition-transform group-hover:-translate-x-0.5 group-hover:-translate-y-0.5" />
+                          <div className="py-2 px-3 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-between gap-2">
+                            <span>{kind === 'self_reporting' ? 'در انتظار ثبت خوداظهاری طلاب' : 'در انتظار ثبت حضور و غیاب جلسه'}</span>
+                            <span className="h-2 w-2 rounded-full bg-red-700 shrink-0" aria-hidden="true" />
                           </div>
                         )}
                       </div>
+                    </div>
 
-                      {/* Footer Action Bar */}
-                      <div className="flex items-center gap-2 pt-3 border-t border-slate-200/65">
-                        <button
-                          type="button"
-                          onClick={openRecord}
-                          className="flex-1 py-2.5 px-3 rounded-xl text-xs font-black bg-slate-950 hover:bg-indigo-600 text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] shadow-xs"
-                        >
-                          <CheckSquare size={13} className="shrink-0" />
-                          <span>{kind === 'self_reporting' ? 'مشاهده و مدیریت' : 'ثبت و ویرایش جلسه'}</span>
-                        </button>
+                    {/* Recessed Executive Footer Action Bar */}
+                    <div className="px-4 py-2.5 bg-slate-100/95 border-t border-slate-200 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={openRecord}
+                        className="flex-1 py-2 px-3 rounded-lg text-xs font-black bg-slate-950 hover:bg-indigo-700 text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+                      >
+                        <CheckSquare size={13} className="shrink-0" />
+                        <span>{kind === 'self_reporting' ? 'مشاهده و مدیریت' : 'ثبت و ویرایش جلسه'}</span>
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                          className="py-2.5 px-3 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] shrink-0"
-                          title="تغییر سریع وضعیت"
-                        >
-                          <SlidersHorizontal size={13} className="shrink-0" />
-                          <span>وضعیت</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
+                        className="py-2 px-3 rounded-lg text-xs font-bold bg-white hover:bg-slate-200 text-slate-800 border border-slate-300 transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] shrink-0"
+                        title="تغییر سریع وضعیت"
+                      >
+                        <SlidersHorizontal size={13} className="shrink-0" />
+                        <span>وضعیت</span>
+                      </button>
                     </div>
                   </motion.div>
                 );
               };
 
               const gridClasses = isCompactView
-                ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3"
+                ? "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3"
                 : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4";
 
               const toEnglishDigits = (val: string) =>
@@ -4566,46 +4758,46 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                         gRec > 0 ? { key: 'rec', count: gRec, label: 'ثبت‌شده', cls: 'text-emerald-700' } : null,
                         gSub > 0 ? { key: 'sub', count: gSub, label: 'جایگزین', cls: 'text-sky-700' } : null,
                         gCanc > 0 ? { key: 'canc', count: gCanc, label: 'تعطیل', cls: 'text-amber-700' } : null,
-                        gPend > 0 ? { key: 'pend', count: gPend, label: 'ثبت‌نشده', cls: 'text-rose-600' } : null
+                        gPend > 0 ? { key: 'pend', count: gPend, label: 'ثبت‌نشده', cls: 'text-red-700' } : null
                       ].filter(Boolean) as Array<{ key: string; count: number; label: string; cls: string }>;
 
                       return (
                         <div
                           key={group.key}
-                          className="rounded-2xl bg-slate-50/90 border border-slate-200/85 p-3 sm:p-4 shadow-[0_2px_12px_-8px_rgba(15,23,42,0.14)] space-y-3"
+                          className="rounded-2xl bg-slate-200/55 border border-slate-300/75 p-3 sm:p-4 space-y-3"
                         >
                           <div className="flex items-center justify-between gap-3 flex-wrap">
                             <div className="flex items-center gap-2.5 shrink-0">
                               <h4
                                 className={cn(
-                                  "px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap leading-none shadow-sm",
+                                  "px-3 py-1.5 rounded-lg text-xs font-black whitespace-nowrap leading-none shadow-sm",
                                   group.isNumeric
                                     ? getGradeBadgeTone(group.sortOrder)
-                                    : "bg-slate-800 text-white"
+                                    : "bg-slate-900 text-white"
                                 )}
                               >
                                 {group.label}
                               </h4>
-                              <span className="text-[11px] font-bold text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                              <span className="text-[11px] font-bold text-slate-600 font-mono tabular-nums whitespace-nowrap">
                                 {toPersianDigits(group.items.length)} کلاس
                               </span>
                             </div>
 
                             {/* Grade Completion Mini Bar */}
                             <div className="hidden md:flex items-center gap-2.5 flex-1 max-w-xs mx-2">
-                              <div className="h-2 flex-1 rounded-full bg-slate-200/90 overflow-hidden">
+                              <div className="h-2 flex-1 rounded-sm bg-slate-300/80 overflow-hidden">
                                 <motion.div
                                   className={cn(
-                                    "h-full rounded-full origin-right",
+                                    "h-full origin-right",
                                     gPct === 100
-                                      ? "bg-gradient-to-l from-emerald-500 to-teal-400"
+                                      ? "bg-emerald-600"
                                       : gPct >= 50
-                                      ? "bg-gradient-to-l from-sky-500 to-indigo-500"
-                                      : "bg-gradient-to-l from-rose-500 to-amber-500"
+                                      ? "bg-sky-600"
+                                      : "bg-red-700"
                                   )}
                                   initial={{ scaleX: 0 }}
                                   animate={{ scaleX: gPct / 100 }}
-                                  transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
                                 />
                               </div>
                               <span className="text-[11px] font-mono tabular-nums font-black text-slate-700 w-9 text-left">

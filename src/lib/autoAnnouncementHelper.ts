@@ -21,6 +21,105 @@ export function getMealPeriodAnnouncementId(periodId: string): string {
   return `${AUTO_MEAL_PERIOD_PREFIX}${String(periodId).trim()}`;
 }
 
+const ROLE_TITLE_KEYWORDS = [
+  'مسئول',
+  'مسول',
+  'مدیریت',
+  'مدیر',
+  'معاون',
+  'واحد',
+  'سامانه',
+  'دبیرخانه',
+  'اداره',
+  'آموزش',
+  'تغذیه',
+  'مالی'
+];
+
+function looksLikeRoleTitle(value?: string | null): boolean {
+  const clean = String(value || '').trim();
+  if (!clean) return false;
+  return ROLE_TITLE_KEYWORDS.some(keyword => clean.includes(keyword));
+}
+
+function mapRoleKeyOrUsernameToLabel(role?: string | null, username?: string | null): string | null {
+  const r = String(role || '').toLowerCase().trim();
+  const u = String(username || '').toUpperCase().trim();
+
+  if (r === 'education_manager' || r === 'education_officer' || u === 'SHAH' || u === 'SHAHPOORI') {
+    return 'مسئول آموزش';
+  }
+  if (r === 'school_manager' || r === 'manager_principal' || u === 'RAHNAMA') {
+    return 'مدیر مدرسه';
+  }
+  if (r === 'finance_manager' || r === 'accountant' || r.includes('finance')) {
+    return 'مسئول مالی';
+  }
+  if (r === 'dormitory_manager' || r.includes('dorm')) {
+    return 'مسئول خوابگاه';
+  }
+  if (r === 'study_supervisor' || r.includes('study')) {
+    return 'مسئول مطالعات';
+  }
+  if (r.startsWith('grade_supervisor')) {
+    return 'مسئول پایه';
+  }
+  if (r === 'super_admin' || u === 'SADEGH') {
+    return 'مدیریت سامانه';
+  }
+  return null;
+}
+
+/**
+ * Resolves the official institutional role title (never a personal name) for automatic announcements.
+ */
+export function resolveAnnouncementIssuerRole(
+  actorUser?: any,
+  kind?: 'study_period' | 'meal_period'
+): string {
+  const mappedRole = mapRoleKeyOrUsernameToLabel(actorUser?.role, actorUser?.username);
+  if (mappedRole && mappedRole !== 'مدیریت سامانه') {
+    return mappedRole;
+  }
+  if (kind === 'meal_period') return 'مسئول تغذیه';
+  if (kind === 'study_period') return 'مسئول آموزش';
+
+  const rawRoleTitle = String(actorUser?.roleTitle || '').trim();
+  if (rawRoleTitle && looksLikeRoleTitle(rawRoleTitle)) {
+    return rawRoleTitle;
+  }
+  return mappedRole || 'مسئول آموزش';
+}
+
+/**
+ * Returns the issuer label shown at the bottom of an announcement.
+ * For automatic announcements, strictly returns the role title (never a personal name),
+ * even for previously stored records that contain a staff member's name.
+ */
+export function getAnnouncementDisplaySender(item?: Partial<Announcement> | null): string {
+  if (!item) return 'مسئول آموزش';
+  const idStr = String(item.id || '');
+  const isAutoStudy =
+    item.autoSourceType === 'study_period' || idStr.startsWith(AUTO_STUDY_PERIOD_PREFIX);
+  const isAutoMeal =
+    item.autoSourceType === 'meal_period' || idStr.startsWith(AUTO_MEAL_PERIOD_PREFIX);
+
+  if (isAutoStudy || isAutoMeal) {
+    const rawName = String(item.createdByName || '').trim();
+    const mappedByUsername = mapRoleKeyOrUsernameToLabel(undefined, item.createdBy);
+    if (mappedByUsername && mappedByUsername !== 'مدیریت سامانه') {
+      return mappedByUsername;
+    }
+    if (rawName && looksLikeRoleTitle(rawName)) {
+      return rawName.replace(/\s*\(خودکار\)\s*/g, '').trim();
+    }
+    if (isAutoMeal) return 'مسئول تغذیه';
+    return 'مسئول آموزش';
+  }
+
+  return String(item.createdByName || '').trim() || 'مسئول آموزش';
+}
+
 /**
  * Shared authorization check matching backend RBAC in serverDataApi.ts:
  * Strictly non-read-only Super Admin (excluding school_manager/RAHNAMA) and Education Officer.
@@ -266,12 +365,7 @@ export function computePeriodAutoAnnouncementUpdate(params: {
   const actorUsername = String(
     actorUser?.username || period?.createdBy || 'system'
   );
-  const actorName = String(
-    actorUser?.fullName ||
-      actorUser?.name ||
-      period?.createdByName ||
-      (kind === 'meal_period' ? 'سامانه تغذیه (خودکار)' : 'سامانه آموزش (خودکار)')
-  );
+  const actorRoleLabel = resolveAnnouncementIssuerRole(actorUser, kind);
 
   // 1. Newly created open period OR explicit closed -> open transition
   if (!wasOpen && isNowOpen) {
@@ -292,7 +386,7 @@ export function computePeriodAutoAnnouncementUpdate(params: {
           manuallyDeactivated: false,
           createdAt: nowIso,
           createdBy: actorUsername,
-          createdByName: actorName,
+          createdByName: actorRoleLabel,
           updated_at: nowIso,
           version: 1
         }
@@ -306,6 +400,9 @@ export function computePeriodAutoAnnouncementUpdate(params: {
 
     const nextVersion = (Number(existingAnnouncement.version) || 0) + 1;
     const keepCustom = existingAnnouncement.isCustomized === true;
+    const normalizedSender = looksLikeRoleTitle(existingAnnouncement.createdByName)
+      ? existingAnnouncement.createdByName
+      : actorRoleLabel;
     return {
       action: 'upsert',
       id: annId,
@@ -315,6 +412,7 @@ export function computePeriodAutoAnnouncementUpdate(params: {
         title: keepCustom ? existingAnnouncement.title : defaultContent.title,
         message: keepCustom ? existingAnnouncement.message : defaultContent.message,
         targetAudience: keepCustom ? existingAnnouncement.targetAudience : 'all',
+        createdByName: normalizedSender,
         isActive: true,
         autoSourceType: kind,
         sourcePeriodId: periodId,

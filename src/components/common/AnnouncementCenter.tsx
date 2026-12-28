@@ -24,7 +24,10 @@ import { useAuth } from '../../context/AuthContext';
 import { localDb } from '../../lib/localDb';
 import { cn } from '../../lib/utils';
 import { dispatchDatabaseToast } from '../../lib/databaseToast';
-import { canUserManageAnnouncements } from '../../lib/autoAnnouncementHelper';
+import {
+  canUserManageAnnouncements,
+  getAnnouncementDisplaySender
+} from '../../lib/autoAnnouncementHelper';
 
 interface AnnouncementCenterProps {
   variant?: 'light' | 'mobile' | 'dark-portal';
@@ -623,7 +626,7 @@ export default function AnnouncementCenter({ variant = 'light' }: AnnouncementCe
               </p>
 
               <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                <span>از طرف: {currentPopupItem.createdByName || 'مدیریت آموزش'}</span>
+                <span>از طرف: {getAnnouncementDisplaySender(currentPopupItem)}</span>
                 <span>
                   {currentPopupItem.createdAt
                     ? new Date(currentPopupItem.createdAt).toLocaleDateString('fa-IR')
@@ -1003,7 +1006,7 @@ export default function AnnouncementCenter({ variant = 'light' }: AnnouncementCe
 
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-[10.5px] text-slate-500 tabular-nums border-t border-slate-100">
                         <span>
-                          {item.createdByName || 'مدیریت آموزش'} ·{' '}
+                          {getAnnouncementDisplaySender(item)} ·{' '}
                           {item.createdAt ? new Date(item.createdAt).toLocaleString('fa-IR') : ''}
                         </span>
 

@@ -18,7 +18,10 @@ import { localDb } from '../../lib/localDb';
 import { useAuth } from '../../context/AuthContext';
 import { cn } from '../../lib/utils';
 import { dispatchDatabaseToast } from '../../lib/databaseToast';
-import { canUserManageAnnouncements } from '../../lib/autoAnnouncementHelper';
+import {
+  canUserManageAnnouncements,
+  getAnnouncementDisplaySender
+} from '../../lib/autoAnnouncementHelper';
 
 const AUDIENCE_LABELS: Record<AnnouncementAudience, string> = {
   all: 'همه کاربران سامانه',
@@ -512,7 +515,7 @@ export default function AnnouncementsManagement() {
 
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-[10.5px] text-slate-500">
                       <div className="flex items-center gap-2 flex-wrap tabular-nums">
-                        <span>ثبت‌کننده: {item.createdByName || item.createdBy || 'مسئول آموزش'}</span>
+                        <span>از طرف: {getAnnouncementDisplaySender(item)}</span>
                         <span>•</span>
                         <span>{item.createdAt ? new Date(item.createdAt).toLocaleString('fa-IR') : ''}</span>
                       </div>
