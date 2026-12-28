@@ -89,6 +89,8 @@ export interface AttendanceSessionLog {
   dayOfWeek: string;
   isCancelled: boolean;
   cancellationReason?: string;
+  cancellationType?: string; // نوع تعطیلی (مثلاً تعطیلی رسمی، تعطیلی مناسبتی، کسالت استاد و...)
+  isPaidCancellation?: boolean; // آیا این تعطیلی/لغو به همراه حق‌الزحمه استاد است؟
   // حضور استاد جایگزین
   hasSubstituteTeacher?: boolean; // آیا استاد جایگزین حضور داشته است؟
   substituteTeacherId?: string; // شناسه استاد جایگزین از بانک اساتید
@@ -1120,6 +1122,7 @@ export interface AcademicHolidayItem {
   startDate: string; // Shamsi YYYY/MM/DD
   endDate: string; // Shamsi YYYY/MM/DD
   grades?: string[]; // e.g. ['all'] or specific grades: ['پایه ۷', 'پایه ۸', ...]
+  isPaidHoliday?: boolean; // آیا این تعطیلی به همراه حق‌الزحمه اساتید است؟
   description?: string;
   createdAt: string;
   updatedAt?: string;
@@ -1945,6 +1948,7 @@ export interface TeacherCoursePresenceItem {
   cancelledSessionsCount: number; // جلسات تعطیل شده این درس
   substituteSessionsCount: number; // جلسات استاد جایگزین برای این درس
   regularSessionsCount: number; // جلسات حضور عادی
+  paidHolidaySessionsCount?: number; // جلسات تعطیل با حق‌الزحمه
   teachingHours: number; // ساعت تدریس این درس
   hourlyRate: number; // نرخ مصوب این ساعت
   grossAmount: number; // ناخالص حق‌الزحمه این درس

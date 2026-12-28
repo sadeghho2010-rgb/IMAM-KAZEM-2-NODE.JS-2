@@ -305,7 +305,7 @@ export default function TeachersCompensation({ onNavigateTab }: TeachersCompensa
       const isSubTeacher = session.hasSubstituteTeacher && (session.substituteTeacherId === teacherId || session.substituteTeacherName?.includes(teacherName));
 
       const prog = programsList.find(p => p.id === session.programId || p.title === session.programTitle);
-      const isCalendarHoliday = academicHolidays.some(h => {
+      const matchedHoliday = academicHolidays.find(h => {
         const matchesDate = (h.startDate && h.endDate) 
           ? (session.date >= h.startDate && session.date <= h.endDate) 
           : (h.startDate === session.date);
@@ -315,13 +315,34 @@ export default function TeachersCompensation({ onNavigateTab }: TeachersCompensa
         return h.grades.some(g => g === 'all' || g === prog.grade || prog.grade.includes(g) || g.includes(prog.grade));
       });
 
-      // Educational calendar holidays are excluded from taught hours and teacher absences
-      if (isCalendarHoliday) {
+      const isPaidHolidayOrCancel =
+        Boolean(matchedHoliday?.isPaidHoliday) ||
+        Boolean(session.isCancelled && session.isPaidCancellation);
+
+      // Unpaid educational calendar holidays are excluded from taught hours and teacher absences
+      if (matchedHoliday && !isPaidHolidayOrCancel) {
         return;
       }
 
       if (session.isCancelled) {
-        if (isMainTeacher) cancelledDaysCount++;
+        if (isMainTeacher) {
+          if (isPaidHolidayOrCancel) {
+            regularTeachingSessions += 1;
+            regularTeachingHours += 2;
+            totalCalendarDays += 1;
+          } else {
+            cancelledDaysCount++;
+          }
+        }
+        return;
+      }
+
+      if (matchedHoliday && isPaidHolidayOrCancel) {
+        if (isMainTeacher) {
+          regularTeachingSessions += 1;
+          regularTeachingHours += 2;
+          totalCalendarDays += 1;
+        }
         return;
       }
 
@@ -387,11 +408,12 @@ export default function TeachersCompensation({ onNavigateTab }: TeachersCompensa
       let cCancelled = 0;
       let cSubstitute = 0;
       let cRegular = 0;
+      let cPaidHoliday = 0;
 
       if (courseSessions.length > 0) {
         courseSessions.forEach(s => {
           const sProg = programsList.find(p => p.id === s.programId || p.title === s.programTitle);
-          const isSessHoliday = academicHolidays.some(h => {
+          const matchedSessHoliday = academicHolidays.find(h => {
             const matchesDate = (h.startDate && h.endDate) 
               ? (s.date >= h.startDate && s.date <= h.endDate) 
               : (h.startDate === s.date);
@@ -401,7 +423,17 @@ export default function TeachersCompensation({ onNavigateTab }: TeachersCompensa
             return h.grades.some(g => g === 'all' || g === sProg.grade || sProg.grade.includes(g) || g.includes(sProg.grade));
           });
 
-          if (isSessHoliday) {
+          const isPaidSess =
+            Boolean(matchedSessHoliday?.isPaidHoliday) ||
+            Boolean(s.isCancelled && s.isPaidCancellation);
+
+          if (matchedSessHoliday && !isPaidSess) {
+            return;
+          }
+
+          if (isPaidSess && (s.isCancelled || matchedSessHoliday)) {
+            cRegular++;
+            cPaidHoliday++;
             return;
           }
 
@@ -429,6 +461,7 @@ export default function TeachersCompensation({ onNavigateTab }: TeachersCompensa
         cancelledSessionsCount: cCancelled,
         substituteSessionsCount: cSubstitute,
         regularSessionsCount: cRegular,
+        paidHolidaySessionsCount: cPaidHoliday,
         teachingHours: cHours,
         hourlyRate: cRate,
         grossAmount: cGross

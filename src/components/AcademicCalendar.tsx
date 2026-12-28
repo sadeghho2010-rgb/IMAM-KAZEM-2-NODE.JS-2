@@ -337,13 +337,15 @@ export default function AcademicCalendar() {
     endDate: string;
     description: string;
     grades: string[];
+    isPaidHoliday: boolean;
   }>({
     title: '',
     typeId: '',
     startDate: getTodayShamsi(),
     endDate: getTodayShamsi(),
     description: '',
-    grades: ['all']
+    grades: ['all'],
+    isPaidHoliday: false
   });
 
   // Form States for Sub-period Modal (هفته پژوهش، کارگاه‌ها و...)
@@ -1626,7 +1628,8 @@ export default function AcademicCalendar() {
       startDate: initialDate,
       endDate: initialDate,
       description: '',
-      grades: ['all']
+      grades: ['all'],
+      isPaidHoliday: false
     });
     setShowHolidayModal(true);
   };
@@ -1639,7 +1642,8 @@ export default function AcademicCalendar() {
       startDate: h.startDate,
       endDate: h.endDate || h.startDate,
       description: h.description || '',
-      grades: h.grades && h.grades.length > 0 ? h.grades : ['all']
+      grades: h.grades && h.grades.length > 0 ? h.grades : ['all'],
+      isPaidHoliday: Boolean(h.isPaidHoliday)
     });
     setShowHolidayModal(true);
   };
@@ -1665,6 +1669,7 @@ export default function AcademicCalendar() {
           startDate: holidayForm.startDate.trim(),
           endDate: (holidayForm.endDate || holidayForm.startDate).trim(),
           grades: holidayForm.grades,
+          isPaidHoliday: Boolean(holidayForm.isPaidHoliday),
           description: holidayForm.description.trim(),
           updatedAt: new Date().toISOString()
         };
@@ -1681,6 +1686,7 @@ export default function AcademicCalendar() {
           startDate: holidayForm.startDate.trim(),
           endDate: (holidayForm.endDate || holidayForm.startDate).trim(),
           grades: holidayForm.grades,
+          isPaidHoliday: Boolean(holidayForm.isPaidHoliday),
           description: holidayForm.description.trim(),
           createdAt: new Date().toISOString()
         };
@@ -1901,6 +1907,7 @@ export default function AcademicCalendar() {
       'تاریخ پایان': h.endDate || h.startDate,
       'روزهای هفته': `${getShamsiDayOfWeekName(h.startDate)} الی ${getShamsiDayOfWeekName(h.endDate || h.startDate)}`,
       'مدت (روز)': generateShamsiDateRange(h.startDate, h.endDate || h.startDate).length,
+      'حق‌الزحمه اساتید': h.isPaidHoliday ? 'با حق‌الزحمه' : 'بدون حق‌الزحمه',
       'توضیحات': h.description || ''
     }));
 
@@ -3357,9 +3364,16 @@ export default function AcademicCalendar() {
                         <td className="p-3 font-bold text-slate-400">{idx + 1}</td>
                         <td className="p-3 font-bold text-slate-800">{h.title}</td>
                         <td className="p-3">
-                          <span className={cn("px-2.5 py-1 rounded-lg text-[10px] font-bold border inline-block", colorConfig.bg, colorConfig.text, colorConfig.border)}>
-                            {h.typeName}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className={cn("px-2.5 py-1 rounded-lg text-[10px] font-bold border inline-block", colorConfig.bg, colorConfig.text, colorConfig.border)}>
+                              {h.typeName}
+                            </span>
+                            {h.isPaidHoliday && (
+                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 inline-block">
+                                با حق‌الزحمه
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-3 font-bold text-slate-700">{h.startDate} ({getShamsiDayOfWeekName(h.startDate)})</td>
                         <td className="p-3 font-bold text-slate-700">{h.endDate || h.startDate} ({getShamsiDayOfWeekName(h.endDate || h.startDate)})</td>
@@ -3517,9 +3531,16 @@ export default function AcademicCalendar() {
                             <td className="p-3 font-bold text-slate-400">{i + 1}</td>
                             <td className="p-3 font-bold text-slate-800">{h.title}</td>
                             <td className="p-3">
-                              <span className={cn("px-2.5 py-1 rounded-lg text-[10px] font-bold border inline-block", colorConfig.bg, colorConfig.text, colorConfig.border)}>
-                                {h.typeName}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className={cn("px-2.5 py-1 rounded-lg text-[10px] font-bold border inline-block", colorConfig.bg, colorConfig.text, colorConfig.border)}>
+                                  {h.typeName}
+                                </span>
+                                {h.isPaidHoliday && (
+                                  <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 inline-block">
+                                    با حق‌الزحمه
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="p-3 font-bold text-slate-700">{h.startDate}</td>
                             <td className="p-3 font-bold text-slate-700">{h.endDate || h.startDate}</td>
@@ -4147,6 +4168,28 @@ export default function AcademicCalendar() {
                     ))}
                   </select>
                 </div>
+
+                <label className={cn(
+                  "flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none",
+                  holidayForm.isPaidHoliday
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-950"
+                    : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+                )}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(holidayForm.isPaidHoliday)}
+                    onChange={(e) => setHolidayForm({ ...holidayForm, isPaidHoliday: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="block text-xs font-black">
+                      به همراه حق‌الزحمه اساتید
+                    </span>
+                    <span className="block text-[10.5px] font-medium opacity-80">
+                      در صورت فعال بودن، این تعطیلی (صرف‌نظر از عنوان یا مناسبتی بودن) در محاسبه حق‌الزحمه اساتید لحاظ می‌شود.
+                    </span>
+                  </div>
+                </label>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -4869,9 +4912,16 @@ export default function AcademicCalendar() {
                                 <td className="p-2 border border-slate-200 text-center font-bold text-slate-500">{i + 1}</td>
                                 <td className="p-2 border border-slate-200 font-black text-slate-900">{h.title}</td>
                                 <td className="p-2 border border-slate-200">
-                                  <span className={cn("px-2 py-0.5 rounded text-[10px] font-bold border inline-block", colorConfig.bg, colorConfig.text, colorConfig.border)}>
-                                    {h.typeName}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className={cn("px-2 py-0.5 rounded text-[10px] font-bold border inline-block", colorConfig.bg, colorConfig.text, colorConfig.border)}>
+                                      {h.typeName}
+                                    </span>
+                                    {h.isPaidHoliday && (
+                                      <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 inline-block">
+                                        با حق‌الزحمه
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="p-2 border border-slate-200 text-center font-bold text-slate-800">{h.startDate}</td>
                                 <td className="p-2 border border-slate-200 text-center font-bold text-slate-800">{h.endDate || h.startDate}</td>

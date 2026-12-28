@@ -23,6 +23,7 @@ export const HolidaySchema = z.object({
   typeName: z.string().default('تعطیلی رسمی'),
   startDate: z.string().min(1, 'تاریخ شروع تعطیلی الزامی است.'),
   endDate: z.string().min(1, 'تاریخ پایان تعطیلی الزامی است.'),
+  isPaidHoliday: z.boolean().optional(),
   description: z.string().optional()
 });
 
@@ -135,6 +136,7 @@ export class CalendarService {
       typeName: validData.typeName,
       startDate: validData.startDate,
       endDate: validData.endDate,
+      isPaidHoliday: Boolean(validData.isPaidHoliday),
       description: validData.description?.trim(),
       createdAt: nowIso,
       updatedAt: nowIso

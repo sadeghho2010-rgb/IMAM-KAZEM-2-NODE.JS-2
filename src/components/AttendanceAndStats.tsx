@@ -50,7 +50,8 @@ import {
   PieChart,
   TrendingUp,
   Lock,
-  Loader2
+  Loader2,
+  Settings
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { cn, getProgramDays, matchesGradeFilter, formatStudentDisplayName, compareStudentsByLastName } from '../lib/utils';
@@ -84,11 +85,24 @@ import {
   AttendanceSettings, 
   WorkflowItem,
   AcademicHolidayItem,
+  AcademicHolidayType,
   AcademicCalendarPeriod,
   Teacher,
   Program,
   StudentRequest
 } from '../types';
+
+const DEFAULT_CANCELLATION_TYPES: string[] = [
+  'تعطیلی رسمی',
+  'تعطیلی مناسبتی',
+  'تعطیلی تبلیغی',
+  'امتحانات و ارزیابی',
+  'تعطیلی اضطراری / برودت هوا',
+  'تعطیلی حوزوی',
+  'کسالت استاد',
+  'هماهنگی آموزش',
+  'سایر موارد'
+];
 import { StudentSelfReportingModal } from './attendance/StudentSelfReportingModal';
 import { useIsAdminMobile } from './admin/mobile/AdminMobileContext';
 import {
@@ -143,6 +157,8 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
   // Quick Class Status Card Change Modal
   const [quickStatusModal, setQuickStatusModal] = useState<{ prog: any; initialMode?: string } | null>(null);
   const [quickCancelReason, setQuickCancelReason] = useState<string>('تعطیلی با هماهنگی آموزش');
+  const [quickCancelType, setQuickCancelType] = useState<string>('تعطیلی رسمی');
+  const [quickCancelIsPaid, setQuickCancelIsPaid] = useState<boolean>(false);
   const [quickSubTeacherName, setQuickSubTeacherName] = useState<string>('');
   const [quickSubNotes, setQuickSubNotes] = useState<string>('');
   const [quickIsSubmitting, setQuickIsSubmitting] = useState(false);
@@ -160,7 +176,16 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceSessionLog[]>([]);
   const [workflowItems, setWorkflowItems] = useState<WorkflowItem[]>([]);
   const [academicHolidays, setAcademicHolidays] = useState<AcademicHolidayItem[]>([]);
+  const [academicHolidayTypes, setAcademicHolidayTypes] = useState<AcademicHolidayType[]>([]);
   const [academicPeriods, setAcademicPeriods] = useState<AcademicCalendarPeriod[]>([]);
+
+  const cancellationTypeOptions = useMemo(() => {
+    const names = new Set<string>(DEFAULT_CANCELLATION_TYPES);
+    academicHolidayTypes.forEach(t => {
+      if (t?.name?.trim()) names.add(t.name.trim());
+    });
+    return Array.from(names);
+  }, [academicHolidayTypes]);
   const [settings, setSettings] = useState<AttendanceSettings>({
     id: 'default_attendance_settings',
     representativeEditWindowDays: 7,
@@ -176,10 +201,42 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
   // Active selections for Record tab
   const [selectedDate, setSelectedDate] = useState<string>(getTodayShamsi());
   const [selectedProgramId, setSelectedProgramId] = useState<string>('');
+
+  useEffect(() => {
+    if (!quickStatusModal?.prog) return;
+    const prog = quickStatusModal.prog;
+    const normDate = normalizeShamsiDateStr(selectedDate);
+    const existingLog = getConsolidatedSessionLog(attendanceRecords || [], prog.id, normDate, prog.title);
+    if (existingLog?.isCancelled) {
+      setQuickCancelType(existingLog.cancellationType || 'تعطیلی رسمی');
+      setQuickCancelReason(existingLog.cancellationReason || 'تعطیلی با هماهنگی آموزش');
+      setQuickCancelIsPaid(Boolean(existingLog.isPaidCancellation));
+      return;
+    }
+    const matchedHol = (academicHolidays || []).find(h => {
+      const hStart = normalizeShamsiDateStr(h.startDate || '');
+      const hEnd = normalizeShamsiDateStr(h.endDate || h.startDate || '');
+      if (!hStart || normDate < hStart || normDate > hEnd) return false;
+      if (!h.grades || h.grades.length === 0 || h.grades.includes('all')) return true;
+      if (!prog?.grade) return true;
+      return h.grades.some(g => g === 'all' || g === prog.grade || prog.grade.includes(g) || g.includes(prog.grade));
+    });
+    if (matchedHol) {
+      setQuickCancelType(matchedHol.typeName || 'تعطیلی رسمی');
+      setQuickCancelReason(`تعطیلی تقویم آموزشی: ${matchedHol.title}`);
+      setQuickCancelIsPaid(Boolean(matchedHol.isPaidHoliday));
+      return;
+    }
+    setQuickCancelType('تعطیلی رسمی');
+    setQuickCancelReason('تعطیلی با هماهنگی آموزش');
+    setQuickCancelIsPaid(false);
+  }, [quickStatusModal]);
   
   // Current session edit state
   const [isCancelled, setIsCancelled] = useState(false);
   const [cancellationReason, setCancellationReason] = useState('');
+  const [cancellationType, setCancellationType] = useState<string>('تعطیلی رسمی');
+  const [isPaidCancellation, setIsPaidCancellation] = useState<boolean>(false);
   const [hasSubstituteTeacher, setHasSubstituteTeacher] = useState(false);
   const [substituteTeacherId, setSubstituteTeacherId] = useState<string | undefined>(undefined);
   const [substituteTeacherName, setSubstituteTeacherName] = useState<string>('');
@@ -468,7 +525,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
       setIsLoading(true);
     }
     try {
-      const [progs, studs, teaList, enrolls, atts, settList, hols, periods, userList, notesList, reqList, wfList] = await Promise.all([
+      const [progs, studs, teaList, enrolls, atts, settList, hols, holTypes, periods, userList, notesList, reqList, wfList] = await Promise.all([
         localDb.getDocs('programs'),
         localDb.getDocs('students'),
         localDb.getDocs<Teacher>('teachers'),
@@ -476,6 +533,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
         localDb.getDocs<AttendanceSessionLog>('attendance'),
         localDb.getDocs<AttendanceSettings>('attendance_settings'),
         localDb.getDocs<AcademicHolidayItem>('academic_holidays'),
+        localDb.getDocs<AcademicHolidayType>('academic_holiday_types'),
         localDb.getDocs<AcademicCalendarPeriod>('academic_calendar_periods'),
         localDb.getDocs('users'),
         localDb.getDocs('representative_notes'),
@@ -505,6 +563,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
       setEnrollments(prev => isDeepEqual(prev, enrolls || []) ? prev : (enrolls || []));
       setAttendanceRecords(prev => isDeepEqual(prev, cleanAtts) ? prev : cleanAtts);
       setAcademicHolidays(prev => isDeepEqual(prev, hols || []) ? prev : (hols || []));
+      setAcademicHolidayTypes(prev => isDeepEqual(prev, holTypes || []) ? prev : (holTypes || []));
       setAcademicPeriods(prev => isDeepEqual(prev, periods || []) ? prev : (periods || []));
       setUsers(prev => isDeepEqual(prev, userList || []) ? prev : (userList || []));
       setWorkflowItems(prev => isDeepEqual(prev, wfList || []) ? prev : (wfList || []));
@@ -1170,6 +1229,8 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
       if (existingRecord) {
         setIsCancelled(existingRecord.isCancelled || false);
         setCancellationReason(existingRecord.cancellationReason || '');
+        setCancellationType(existingRecord.cancellationType || 'تعطیلی رسمی');
+        setIsPaidCancellation(Boolean(existingRecord.isPaidCancellation));
         setHasSubstituteTeacher(existingRecord.hasSubstituteTeacher || false);
         setSubstituteTeacherId(existingRecord.substituteTeacherId);
         setSubstituteTeacherName(existingRecord.substituteTeacherName || '');
@@ -1203,6 +1264,8 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
       } else {
         setIsCancelled(false);
         setCancellationReason('');
+        setCancellationType('تعطیلی رسمی');
+        setIsPaidCancellation(false);
         setHasSubstituteTeacher(false);
         setSubstituteTeacherId(undefined);
         setSubstituteTeacherName('');
@@ -1344,6 +1407,8 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
         dayOfWeek: dayOfWeekName,
         isCancelled,
         cancellationReason: isCancelled ? cancellationReason : '',
+        cancellationType: isCancelled ? cancellationType : undefined,
+        isPaidCancellation: isCancelled ? isPaidCancellation : false,
         hasSubstituteTeacher,
         substituteTeacherId: hasSubstituteTeacher ? substituteTeacherId : undefined,
         substituteTeacherName: hasSubstituteTeacher ? substituteTeacherName : undefined,
@@ -1492,11 +1557,18 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
   }, [studentsAttendance]);
 
   // Quick status handlers for Class Status Cards
-  const handleQuickMarkCancelled = async (prog: any, reason: string) => {
+  const handleQuickMarkCancelled = async (
+    prog: any,
+    reason: string,
+    cancelType?: string,
+    isPaid?: boolean
+  ) => {
     setQuickIsSubmitting(true);
     try {
       const recordId = `${prog.id}_${selectedDate.replace(/\//g, '-')}`;
       const existing = attendanceRecords.find(r => r.id === recordId);
+      const resolvedType = cancelType?.trim() || 'تعطیلی رسمی';
+      const resolvedPaid = Boolean(isPaid);
       const updatedRecord: AttendanceSessionLog = {
         ...(existing || {}),
         id: recordId,
@@ -1506,7 +1578,9 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
         date: selectedDate,
         dayOfWeek: dayOfWeekName,
         isCancelled: true,
-        cancellationReason: reason?.trim() || 'عدم تشکیل جلسه با هماهنگی آموزش',
+        cancellationReason: reason?.trim() || resolvedType || 'عدم تشکیل جلسه با هماهنگی آموزش',
+        cancellationType: resolvedType,
+        isPaidCancellation: resolvedPaid,
         hasSubstituteTeacher: false,
         substituteTeacherName: undefined,
         substituteTeacherNotes: undefined,
@@ -1517,7 +1591,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
       };
       await localDb.setDoc('attendance', updatedRecord);
       setAttendanceRecords(prev => [updatedRecord, ...prev.filter(r => r.id !== recordId)]);
-      showToast(`وضعیت کلاس «${prog.title}» به تعطیل (کرمی) تغییر یافت.`);
+      showToast(`وضعیت کلاس «${prog.title}» به تعطیل (${resolvedType}${resolvedPaid ? ' - با حق‌الزحمه' : ''}) تغییر یافت.`);
       setQuickStatusModal(null);
     } catch (err) {
       console.error(err);
@@ -2972,135 +3046,158 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
         </div>
       ) : (
       <div className={cn(
-        "rounded-2xl p-2.5 sm:p-3.5 border flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all -mt-2 sm:-mt-4 shadow-sm",
+        "rounded-3xl border transition-all -mt-2 sm:-mt-4 overflow-hidden",
         isOrdinaryStudent
-          ? "bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 text-white border-indigo-500/25 shadow-indigo-950/20"
-          : "bg-white text-slate-900 border-slate-200 shadow-xs"
+          ? "bg-gradient-to-l from-slate-950 via-indigo-950 to-slate-900 text-white border-indigo-500/25 shadow-lg shadow-indigo-950/20 p-4 sm:p-5"
+          : "bg-white text-slate-900 border-slate-200/90 shadow-[0_6px_28px_-14px_rgba(15,23,42,0.12)]"
       )}>
-        <div className="flex items-center gap-3">
-          <div className={cn(
-            "w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center font-black shadow-xs border shrink-0",
-            isOrdinaryStudent
-              ? "bg-white/10 text-amber-300 border-white/20"
-              : "bg-indigo-50 text-indigo-700 border-indigo-100"
-          )}>
-            <CheckSquare size={18} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className={cn("text-xs sm:text-sm font-black", isOrdinaryStudent ? "text-white" : "text-slate-900")}>
-                {isRepresentative ? 'ثبت حضور و غیاب کلاس' : isOrdinaryStudent ? 'کارنامه حضور و غیاب من' : 'سامانه حضور و غیاب و آمار کلاس‌ها'}
-              </h1>
-              {isRepresentative && (
-                <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 text-[10px] font-black rounded-lg">
-                  پنل نماینده کلاس
-                </span>
-              )}
-              {!isOrdinaryStudent && !isRepresentative && (
-                <span className="px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-black rounded-lg">
-                  نسخه هوشمند مدرسه
-                </span>
-              )}
+        {/* Tier 1: Brand Title + Primary Actions + Special Redesigned Settings Button */}
+        <div className={cn(
+          "flex flex-col md:flex-row md:items-center justify-between gap-4",
+          !isOrdinaryStudent && "px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5"
+        )}>
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className={cn(
+              "w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border shadow-xs",
+              isOrdinaryStudent
+                ? "bg-white/10 text-amber-300 border-white/15"
+                : "bg-gradient-to-br from-slate-900 to-indigo-900 text-white border-slate-800 shadow-slate-900/15"
+            )}>
+              <CheckSquare size={20} />
             </div>
-            <p className={cn("text-[10.5px] mt-0.5 font-medium", isOrdinaryStudent ? "text-indigo-200/80" : "text-slate-500")}>
-              {isRepresentative 
-                ? 'ثبت و ویرایش وضعیت حضور، غیبت و تاخیر طلاب کلاس تحت نمایندگی شما' 
-                : isOrdinaryStudent 
-                ? 'مشاهده وضعیت حضور، تاخیرها، غیبت‌های موجه و غیرموجه شما در دوره‌های آموزشی'
-                : 'ثبت روزانه توسط نمایندگان کلاس‌ها و مسئولین آموزش همراه با گزارش‌گیری جامع، اخطار آموزشی و موجه‌سازی'}
-            </p>
-          </div>
-        </div>
-
-        {/* Ordinary Student Action: Self-Declaration Button on Left Side of Header Banner */}
-        {isOrdinaryStudent && studentSelfReportingPrograms.length > 0 && (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsStudentSelfReportingOpen(true)}
-              className="px-4 py-2 bg-gradient-to-r from-emerald-500 via-teal-600 to-emerald-600 hover:from-emerald-600 hover:to-teal-700 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-2 transition-all cursor-pointer active:scale-95 border border-emerald-400/30 group"
-            >
-              <Sparkles size={15} className="text-amber-300 group-hover:rotate-12 transition-transform" />
-              <span>ثبت خوداظهاری حضور و غیاب</span>
-            </button>
-          </div>
-        )}
-
-        {/* View Switcher & Settings (Only shown when multiple tabs/options exist) */}
-        {!isOrdinaryStudent && (
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Quick Attendance Button for Class Representatives */}
-            {isRepresentative && (
-              <button
-                type="button"
-                onClick={() => setIsQuickAttendanceOpen(true)}
-                className="px-3.5 py-1.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 border border-emerald-400/30"
-              >
-                <Sparkles size={14} className="text-amber-300" />
-                <span>ثبت سریع حضور و غیاب (۱ کلیک)</span>
-              </button>
-            )}
-
-            {/* Class Status tab - hidden for regular students & representatives */}
-            {!isRepresentative && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('class_status')}
-                className={cn(
-                  "px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 border shadow-sm active:scale-95",
-                  activeTab === 'class_status'
-                    ? "bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-700 text-white border-transparent shadow-md ring-2 ring-emerald-500/30"
-                    : "bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200"
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className={cn("text-sm sm:text-base font-black tracking-tight", isOrdinaryStudent ? "text-white" : "text-slate-900")}>
+                  {isRepresentative ? 'ثبت حضور و غیاب کلاس' : isOrdinaryStudent ? 'کارنامه حضور و غیاب من' : 'سامانه حضور و غیاب و آمار کلاس‌ها'}
+                </h1>
+                {isRepresentative && (
+                  <span className="text-[11px] font-bold text-emerald-700">
+                    · پنل نماینده کلاس
+                  </span>
                 )}
-              >
-                <LayoutGrid size={15} className={activeTab === 'class_status' ? 'text-white' : 'text-emerald-600'} />
-                <span>وضعیت کلاس‌ها</span>
-              </button>
-            )}
+              </div>
+              <p className={cn("text-[11.5px] mt-0.5 font-medium truncate", isOrdinaryStudent ? "text-indigo-200/80" : "text-slate-500")}>
+                {isRepresentative 
+                  ? 'ثبت و ویرایش وضعیت حضور، غیبت و تاخیر طلاب کلاس تحت نمایندگی شما' 
+                  : isOrdinaryStudent 
+                  ? 'مشاهده وضعیت حضور، تاخیرها، غیبت‌های موجه و غیرموجه شما در دوره‌های آموزشی'
+                  : 'پایش زنده وضعیت کلاس‌ها، ثبت جلسات، گزارش‌گیری جامع غیبت و رسیدگی به مرخصی‌ها'}
+              </p>
+            </div>
+          </div>
 
-            <div className="p-1 bg-slate-100 rounded-xl flex items-center border border-slate-200">
-              {!isOrdinaryStudent && (
+          {/* Ordinary Student Action */}
+          {isOrdinaryStudent && studentSelfReportingPrograms.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsStudentSelfReportingOpen(true)}
+                className="px-4 py-2 bg-gradient-to-r from-emerald-500 via-teal-600 to-emerald-600 hover:from-emerald-600 hover:to-teal-700 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-2 transition-all cursor-pointer active:scale-95 border border-emerald-400/30 group"
+              >
+                <Sparkles size={15} className="text-amber-300 group-hover:rotate-12 transition-transform" />
+                <span>ثبت خوداظهاری حضور و غیاب</span>
+              </button>
+            </div>
+          )}
+
+          {/* Right/Left Action Controls (Representative quick button + Redesigned Special Settings button) */}
+          {!isOrdinaryStudent && (
+            <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+              {isRepresentative && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('record')}
+                  onClick={() => setIsQuickAttendanceOpen(true)}
+                  className="px-4 py-2.5 bg-gradient-to-l from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-2xl text-xs font-black shadow-md shadow-emerald-600/20 flex items-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
+                >
+                  <Sparkles size={15} className="text-amber-200" />
+                  <span>ثبت سریع حضور و غیاب (۱ کلیک)</span>
+                </button>
+              )}
+
+              {canManageSettings && (
+                <button
+                  type="button"
+                  onClick={() => setIsSettingsOpen(true)}
+                  className="group relative flex items-center gap-2.5 pl-4 pr-2.5 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white border border-slate-700/80 shadow-[0_8px_22px_-10px_rgba(15,23,42,0.55)] hover:shadow-[0_12px_28px_-10px_rgba(79,70,229,0.55)] transition-all duration-300 cursor-pointer active:scale-[0.97] overflow-hidden"
+                  title="تنظیمات مهلت ویرایش، ضوابط تاخیر و گزارش‌ها"
+                >
+                  <span className="pointer-events-none absolute inset-0 bg-gradient-to-l from-indigo-500/20 via-transparent to-emerald-500/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                  <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-inner ring-1 ring-white/20">
+                    <Settings size={16} className="transition-transform duration-500 group-hover:rotate-90" />
+                  </span>
+                  <span className="relative flex flex-col items-start leading-tight text-right">
+                    <span className="text-xs font-black tracking-tight text-white">تنظیمات بخش</span>
+                    <span className="text-[10px] font-medium text-slate-300 group-hover:text-indigo-200 transition-colors">ضوابط و مهلت ثبت</span>
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Tier 2: Prominent, Elevated Navigation Dock */}
+        {!isOrdinaryStudent && (
+          <div className="px-3 sm:px-6 pb-4">
+            <nav
+              aria-label="ناوبری بخش حضور و غیاب"
+              className="p-1.5 rounded-2xl bg-slate-950 border border-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_-14px_rgba(15,23,42,0.5)] flex items-center gap-1.5 overflow-x-auto scrollbar-thin"
+            >
+              {!isRepresentative && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('class_status')}
                   className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5",
-                    activeTab === 'record'
-                      ? "bg-white text-indigo-700 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
+                    "relative flex-1 min-w-[140px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
+                    activeTab === 'class_status'
+                      ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
+                      : "text-slate-300 hover:text-white hover:bg-white/10"
                   )}
                 >
-                  <CheckSquare size={14} />
-                  <span>{isRepresentative ? 'ثبت حضور و غیاب' : 'ثبت و ویرایش جلسه'}</span>
+                  <LayoutGrid size={15} className={activeTab === 'class_status' ? 'text-emerald-600' : 'text-slate-400'} />
+                  <span>وضعیت کلاس‌ها</span>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() => setActiveTab('report')}
+                onClick={() => setActiveTab('record')}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5",
-                  activeTab === 'report'
-                    ? "bg-white text-indigo-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
+                  "relative flex-1 min-w-[145px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
+                  activeTab === 'record'
+                    ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
+                    : "text-slate-300 hover:text-white hover:bg-white/10"
                 )}
               >
-                <FileCheck2 size={14} />
+                <CheckSquare size={15} className={activeTab === 'record' ? 'text-indigo-600' : 'text-slate-400'} />
+                <span>{isRepresentative ? 'ثبت حضور و غیاب' : 'ثبت و ویرایش جلسه'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('report')}
+                className={cn(
+                  "relative flex-1 min-w-[155px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
+                  activeTab === 'report'
+                    ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
+                    : "text-slate-300 hover:text-white hover:bg-white/10"
+                )}
+              >
+                <FileCheck2 size={15} className={activeTab === 'report' ? 'text-sky-600' : 'text-slate-400'} />
                 <span>{isRepresentative ? 'آمار غیبت من' : 'گزارش‌ها و آمار غیبت'}</span>
               </button>
 
-              {!isOrdinaryStudent && !isRepresentative && (
+              {!isRepresentative && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('representatives_list')}
                   className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5",
+                    "relative flex-1 min-w-[135px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
                     activeTab === 'representatives_list'
-                      ? "bg-white text-indigo-700 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
+                      : "text-slate-300 hover:text-white hover:bg-white/10"
                   )}
                 >
-                  <Users size={14} />
+                  <Users size={15} className={activeTab === 'representatives_list' ? 'text-violet-600' : 'text-slate-400'} />
                   <span>لیست نمایندگان</span>
                 </button>
               )}
@@ -3109,33 +3206,26 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                 type="button"
                 onClick={() => setActiveTab('leave_requests')}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 border",
+                  "relative flex-1 min-w-[155px] px-4 py-2.5 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98]",
                   activeTab === 'leave_requests'
-                    ? "bg-amber-600 text-white border-amber-600 shadow-xs"
-                    : "bg-amber-50 text-amber-900 border-amber-200/80 hover:bg-amber-100"
+                    ? "bg-white text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.28)] ring-1 ring-white/80"
+                    : "text-slate-300 hover:text-white hover:bg-white/10"
                 )}
               >
-                <CalendarCheck size={14} className={activeTab === 'leave_requests' ? "text-white" : "text-amber-700"} />
+                <CalendarCheck size={15} className={activeTab === 'leave_requests' ? 'text-amber-600' : 'text-amber-400'} />
                 <span>درخواست‌های مرخصی</span>
                 {leaveRequestsList.filter(r => r.status === 'pending').length > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white">
+                  <span className={cn(
+                    "px-1.5 py-0.5 rounded-full text-[10px] font-black font-mono tabular-nums",
+                    activeTab === 'leave_requests'
+                      ? "bg-rose-600 text-white"
+                      : "bg-rose-500 text-white shadow-sm"
+                  )}>
                     {leaveRequestsList.filter(r => r.status === 'pending').length}
                   </span>
                 )}
               </button>
-            </div>
-
-            {canManageSettings && (
-              <button
-                type="button"
-                onClick={() => setIsSettingsOpen(true)}
-                className="p-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl transition-all shadow-2xs hover:border-slate-300 cursor-pointer flex items-center gap-1.5 text-xs font-bold"
-                title="تنظیمات مهلت ویرایش و گزارش‌ها"
-              >
-                <SlidersHorizontal size={15} className="text-indigo-600" />
-                <span className="hidden sm:inline">تنظیمات</span>
-              </button>
-            )}
+            </nav>
           </div>
         )}
       </div>
@@ -3192,42 +3282,84 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
           return currentDayName !== 'جمعه' && currentDayName !== 'پنج‌شنبه';
         });
 
-        // Card Helper Status Function
+        // Status indicator lamp helper (چراغ رنگی روشن/خاموش شونده روی کارت‌های روشن و مدرن)
+        const renderStatusLamp = (
+          statusKey: 'recorded' | 'substitute' | 'cancelled' | 'holiday' | 'pending',
+          size: 'sm' | 'md' = 'md'
+        ) => {
+          const dim = size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3';
+          const palette =
+            statusKey === 'recorded'
+              ? {
+                  core: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]',
+                  halo: 'bg-emerald-400',
+                  ring: 'ring-emerald-200'
+                }
+              : statusKey === 'substitute'
+              ? {
+                  core: 'bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.8)]',
+                  halo: 'bg-sky-400',
+                  ring: 'ring-sky-200'
+                }
+              : statusKey === 'cancelled' || statusKey === 'holiday'
+              ? {
+                  core: 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)]',
+                  halo: 'bg-amber-400',
+                  ring: 'ring-amber-200'
+                }
+              : {
+                  core: 'bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.9)]',
+                  halo: 'bg-rose-400',
+                  ring: 'ring-rose-200'
+                };
+
+          return (
+            <span className={cn('relative inline-flex shrink-0 items-center justify-center', dim)} aria-hidden="true">
+              <span
+                className={cn(
+                  'absolute inline-flex h-full w-full rounded-full opacity-75 motion-reduce:animate-none',
+                  palette.halo,
+                  statusKey === 'pending' ? 'animate-ping' : 'animate-pulse'
+                )}
+              />
+              <span className={cn('relative inline-flex h-full w-full rounded-full ring-2', palette.core, palette.ring)} />
+            </span>
+          );
+        };
+
+        // Card Helper Status Function (refined white cards with colored indicator lamp)
         const getStatusCardData = (prog: any) => {
           const hol = getHolidayForDate(selectedDate);
           const rec = getConsolidatedSessionLog(attendanceRecords, prog.id, selectedDate, prog.title);
 
           if (rec) {
             if (rec.isCancelled) {
+              const paidTag = rec.isPaidCancellation ? ' • با حق‌الزحمه' : '';
+              const typePrefix = rec.cancellationType ? `${rec.cancellationType}: ` : '';
               return {
                 statusKey: 'cancelled' as const,
-                badgeText: 'تعطیل (کرمی)',
-                badgeClass: 'bg-amber-950/20 text-[#5C4027] border border-amber-900/30 font-extrabold',
-                cardBorder: 'bg-gradient-to-br from-[#FFFDF6]/95 via-[#FAF0E2]/95 to-[#F5E6CE]/95 text-[#5C4027] border-[#DFCEB7]/80 hover:border-[#D0BAA0] shadow-md shadow-amber-950/5 hover:shadow-amber-950/10 font-bold',
-                gradePill: 'bg-[#5C4027]/10 text-[#5C4027] border border-[#5C4027]/15 font-black',
-                statusIcon: <XCircle className="w-3 h-3 text-[#5C4027]" />,
-                actionBtn: 'bg-[#5C4027]/10 hover:bg-[#5C4027]/20 text-[#5C4027] border border-[#5C4027]/15 shadow-xs font-black',
-                boxBg: 'bg-[#5C4027]/5 backdrop-blur-xs rounded-lg p-1 border border-[#5C4027]/10 text-[#5C4027] font-bold text-[9px]',
-                description: rec.cancellationReason || 'عدم تشکیل جلسه'
+                badgeText: rec.isPaidCancellation ? 'تعطیل · با حق‌الزحمه' : 'تعطیل',
+                labelColor: 'text-amber-700',
+                topRule: 'bg-amber-400',
+                hoverBorder: 'hover:border-amber-300',
+                stripBg: 'bg-amber-50/70 text-amber-900 border-amber-100',
+                description: `${typePrefix}${rec.cancellationReason || 'عدم تشکیل جلسه'}${paidTag}`
               };
             }
 
             if (rec.hasSubstituteTeacher) {
               return {
                 statusKey: 'substitute' as const,
-                badgeText: 'جایگزین (آبی)',
-                badgeClass: 'bg-blue-950/40 text-blue-100 border border-blue-400/30 backdrop-blur-xs font-extrabold',
-                cardBorder: 'bg-gradient-to-br from-blue-600/90 via-indigo-600/85 to-indigo-800/90 text-white border-blue-400/40 hover:border-blue-300/60 shadow-md shadow-blue-500/15 hover:shadow-blue-500/25 font-bold',
-                gradePill: 'bg-blue-950/40 text-blue-100 border border-blue-400/20 font-black',
-                statusIcon: <UserCheck2 className="w-3 h-3 text-blue-200" />,
-                actionBtn: 'bg-white/15 hover:bg-white/25 text-white border border-white/20 hover:border-white/40 shadow-sm shadow-black/10 font-black',
-                boxBg: 'bg-black/20 backdrop-blur-md rounded-lg p-1 border border-white/10 text-blue-50 font-bold text-[9px]',
+                badgeText: 'استاد جایگزین',
+                labelColor: 'text-sky-700',
+                topRule: 'bg-sky-500',
+                hoverBorder: 'hover:border-sky-300',
+                stripBg: 'bg-sky-50/70 text-sky-900 border-sky-100',
                 substituteName: rec.substituteTeacherName,
                 notes: rec.substituteTeacherNotes
               };
             }
 
-            // Normal recorded (GREEN)
             const presentCount = rec.students && rec.students.length > 0 
               ? rec.students.filter((s: any) => s.status === 'present').length 
               : (rec.presentCount !== undefined ? Number(rec.presentCount) : 0);
@@ -3241,13 +3373,11 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
 
             return {
               statusKey: 'recorded' as const,
-              badgeText: 'ثبت‌شده (سبز)',
-              badgeClass: 'bg-emerald-950/40 text-emerald-100 border border-emerald-400/30 backdrop-blur-xs font-extrabold',
-              cardBorder: 'bg-gradient-to-br from-emerald-600/90 via-emerald-700/85 to-teal-850/90 text-white border-emerald-400/40 hover:border-emerald-300/60 shadow-md shadow-emerald-500/15 hover:shadow-emerald-500/25 font-bold',
-              gradePill: 'bg-emerald-950/40 text-emerald-100 border border-emerald-400/20 font-black',
-              statusIcon: <CheckCircle2 className="w-3 h-3 text-emerald-200" />,
-              actionBtn: 'bg-white/15 hover:bg-white/25 text-white border border-white/20 hover:border-white/40 shadow-sm shadow-black/10 font-black',
-              boxBg: 'bg-black/20 backdrop-blur-md rounded-lg p-1 border border-white/10 text-emerald-50 text-[9px] font-black',
+              badgeText: 'ثبت‌شده',
+              labelColor: 'text-emerald-700',
+              topRule: 'bg-emerald-500',
+              hoverBorder: 'hover:border-emerald-300',
+              stripBg: 'bg-slate-50 text-slate-800 border-slate-100',
               presentCount,
               absentCount,
               lateCount,
@@ -3258,27 +3388,22 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
           if (hol) {
             return {
               statusKey: 'holiday' as const,
-              badgeText: 'تعطیل (کرمی)',
-              badgeClass: 'bg-amber-950/20 text-[#5C4027] border border-amber-900/30 font-extrabold',
-              cardBorder: 'bg-gradient-to-br from-[#FFFDF6]/95 via-[#FAF0E2]/95 to-[#F5E6CE]/95 text-[#5C4027] border-[#DFCEB7]/80 hover:border-[#D0BAA0] shadow-md shadow-amber-950/5 hover:shadow-amber-950/10 font-bold',
-              gradePill: 'bg-[#5C4027]/10 text-[#5C4027] border border-[#5C4027]/15 font-black',
-              statusIcon: <AlertOctagon className="w-3 h-3 text-[#5C4027]" />,
-              actionBtn: 'bg-[#5C4027]/10 hover:bg-[#5C4027]/20 text-[#5C4027] border border-[#5C4027]/15 shadow-xs font-black',
-              boxBg: 'bg-[#5C4027]/5 backdrop-blur-xs rounded-lg p-1 border border-[#5C4027]/10 text-[#5C4027] font-bold text-[9px]',
+              badgeText: hol.isPaidHoliday ? 'تعطیل · با حق‌الزحمه' : 'تعطیل تقویمی',
+              labelColor: 'text-amber-700',
+              topRule: 'bg-amber-400',
+              hoverBorder: 'hover:border-amber-300',
+              stripBg: 'bg-amber-50/70 text-amber-900 border-amber-100',
               description: hol.title
             };
           }
 
-          // Pending (Not recorded yet) = RED FULL COLOR as requested!
           return {
             statusKey: 'pending' as const,
-            badgeText: 'ثبت‌نشده (قرمز)',
-            badgeClass: 'bg-rose-950/40 text-rose-100 border border-rose-400/30 backdrop-blur-xs font-extrabold',
-            cardBorder: 'bg-gradient-to-br from-rose-600/90 via-red-600/85 to-rose-800/90 text-white border-rose-400/40 hover:border-rose-300/60 shadow-md shadow-red-500/15 hover:shadow-red-500/25 font-bold',
-            gradePill: 'bg-rose-950/40 text-rose-100 border border-rose-400/20 font-black',
-            statusIcon: <AlertCircle className="w-3 h-3 text-rose-200" />,
-            actionBtn: 'bg-white/15 hover:bg-white/25 text-white border border-white/20 hover:border-white/40 shadow-sm shadow-black/10 font-black',
-            boxBg: 'bg-black/20 backdrop-blur-md rounded-lg p-1 border border-white/10 text-rose-50 font-black text-[9px] text-center'
+            badgeText: 'ثبت‌نشده',
+            labelColor: 'text-rose-600',
+            topRule: 'bg-rose-500',
+            hoverBorder: 'hover:border-rose-300',
+            stripBg: 'bg-rose-50/60 text-rose-700 border-rose-100'
           };
         };
 
@@ -3455,79 +3580,84 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                   <span>تضمین برنامه‌ریزی: کلاس‌هایی که در روز «{currentDayName}» درس ندارند کلاً از لیست مخفی شده‌اند.</span>
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto text-[11px] font-bold shrink-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto text-[11px] font-bold shrink-0 py-0.5">
                   <button
                     type="button"
                     onClick={() => setClassStatusColorFilter('all')}
                     className={cn(
-                      "px-2.5 py-1 rounded-lg transition-all cursor-pointer border flex items-center gap-1",
+                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-1.5 font-mono tabular-nums",
                       classStatusColorFilter === 'all'
-                        ? "bg-white text-slate-900 border-white shadow-xs font-black ring-2 ring-white/60"
+                        ? "bg-white text-slate-900 border-white shadow-sm font-black"
                         : "bg-white/10 hover:bg-white/20 text-white border-white/15"
                     )}
-                    title="نمایش تمامی کلاس‌ها بدون محدودیت وضعیت یا رنگ"
+                    title="نمایش تمامی کلاس‌ها بدون محدودیت وضعیت"
                   >
-                    <span>کل کلاس‌ها: {basePrograms.length}</span>
+                    <span className="font-vazir">همه کلاس‌ها</span>
+                    <span className="opacity-80">{basePrograms.length}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'recorded' ? 'all' : 'recorded')}
                     className={cn(
-                      "px-2.5 py-1 rounded-lg transition-all cursor-pointer border flex items-center gap-1",
+                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
                       classStatusColorFilter === 'recorded'
-                        ? "bg-emerald-500 text-white border-emerald-400 shadow-xs font-black ring-2 ring-emerald-300"
-                        : "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/30"
+                        ? "bg-white text-slate-900 border-emerald-400 shadow-sm font-black ring-2 ring-emerald-400/40"
+                        : "bg-white/10 hover:bg-white/15 text-emerald-200 border-white/15"
                     )}
-                    title="فیلتر فقط کارت‌های ثبت‌شده (سبز) - کلیک مجدد برای لغو"
+                    title="فیلتر فقط کلاس‌های ثبت‌شده - کلیک مجدد برای لغو"
                   >
-                    <CheckCircle2 size={12} />
-                    <span>ثبت‌شده (سبز): {totalRec}</span>
+                    {renderStatusLamp('recorded', 'sm')}
+                    <span>ثبت‌شده</span>
+                    <span className="font-mono tabular-nums opacity-90">{totalRec}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'substitute' ? 'all' : 'substitute')}
                     className={cn(
-                      "px-2.5 py-1 rounded-lg transition-all cursor-pointer border flex items-center gap-1",
+                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
                       classStatusColorFilter === 'substitute'
-                        ? "bg-blue-600 text-white border-blue-400 shadow-xs font-black ring-2 ring-blue-300"
-                        : "bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border-blue-500/30"
+                        ? "bg-white text-slate-900 border-sky-400 shadow-sm font-black ring-2 ring-sky-400/40"
+                        : "bg-white/10 hover:bg-white/15 text-sky-200 border-white/15"
                     )}
-                    title="فیلتر فقط کارت‌های دارای استاد جایگزین (آبی) - کلیک مجدد برای لغو"
+                    title="فیلتر فقط کلاس‌های دارای استاد جایگزین - کلیک مجدد برای لغو"
                   >
-                    <UserCheck2 size={12} />
-                    <span>استاد جایگزین (آبی): {totalSub}</span>
+                    {renderStatusLamp('substitute', 'sm')}
+                    <span>جایگزین</span>
+                    <span className="font-mono tabular-nums opacity-90">{totalSub}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'cancelled' ? 'all' : 'cancelled')}
                     className={cn(
-                      "px-2.5 py-1 rounded-lg transition-all cursor-pointer border flex items-center gap-1",
+                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
                       classStatusColorFilter === 'cancelled'
-                        ? "bg-amber-600 text-white border-amber-400 shadow-xs font-black ring-2 ring-amber-300"
-                        : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/30"
+                        ? "bg-white text-slate-900 border-amber-400 shadow-sm font-black ring-2 ring-amber-400/40"
+                        : "bg-white/10 hover:bg-white/15 text-amber-200 border-white/15"
                     )}
-                    title="فیلتر فقط کارت‌های تعطیل‌شده (کرمی) - کلیک مجدد برای لغو"
+                    title="فیلتر فقط کلاس‌های تعطیل‌شده - کلیک مجدد برای لغو"
                   >
-                    <XCircle size={12} />
-                    <span>تعطیل‌شده (کرمی): {totalCanc}</span>
+                    {renderStatusLamp('cancelled', 'sm')}
+                    <span>تعطیل</span>
+                    <span className="font-mono tabular-nums opacity-90">{totalCanc}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setClassStatusColorFilter(classStatusColorFilter === 'pending' ? 'all' : 'pending')}
                     className={cn(
-                      "px-2.5 py-1 rounded-lg transition-all cursor-pointer border flex items-center gap-1",
+                      "px-3 py-1.5 rounded-xl transition-all cursor-pointer border flex items-center gap-2",
                       classStatusColorFilter === 'pending'
-                        ? "bg-rose-600 text-white border-rose-400 shadow-xs font-black ring-2 ring-rose-300"
-                        : "bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border-rose-500/30"
+                        ? "bg-white text-slate-900 border-rose-400 shadow-sm font-black ring-2 ring-rose-400/40"
+                        : "bg-white/10 hover:bg-white/15 text-rose-200 border-white/15"
                     )}
-                    title="فیلتر فقط کارت‌های انجام‌نشده (قرمز) - کلیک مجدد برای لغو"
+                    title="فیلتر فقط کلاس‌های ثبت‌نشده - کلیک مجدد برای لغو"
                   >
-                    <AlertCircle size={12} />
-                    <span>انجام‌نشده (قرمز): {totalPend}</span>
+                    {renderStatusLamp('pending', 'sm')}
+                    <span>ثبت‌نشده</span>
+                    <span className="font-mono tabular-nums opacity-90">{totalPend}</span>
                   </button>
                 </div>
               </div>
@@ -3606,15 +3736,15 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                     localStorage.setItem('attendance_compact_view', String(next));
                   }}
                   className={cn(
-                    "px-3.5 py-1.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer shadow-md border shrink-0 active:scale-95",
+                    "px-3.5 py-2 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer border shrink-0 active:scale-[0.98]",
                     isCompactView
-                      ? "bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 text-white border-emerald-300 ring-2 ring-emerald-300/50 shadow-emerald-500/30"
-                      : "bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-600 hover:to-rose-600 text-white border-amber-300 ring-2 ring-amber-300/60 shadow-orange-500/30"
+                      ? "bg-slate-900 text-white border-slate-800 shadow-sm"
+                      : "bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200"
                   )}
                   title="تغییر حالت نمایش به کارت‌های فشرده و جمع‌وجور برای دیدن یکجای ده‌ها کلاس"
                 >
-                  <Layers size={15} className="text-white" />
-                  <span>{isCompactView ? "⚡️ حالت متراکم (فعال)" : "⚡️ حالت جمع‌وجور (دیدن ۲۰+ کلاس)"}</span>
+                  <Layers size={14} className={isCompactView ? "text-emerald-400" : "text-slate-600"} />
+                  <span>{isCompactView ? "حالت متراکم (فعال)" : "نمای جمع‌وجور"}</span>
                 </button>
 
                 <div className="p-1 bg-slate-100 rounded-2xl flex items-center border border-slate-200 shrink-0">
@@ -3665,591 +3795,267 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
               </div>
             )}
 
-            {/* SECTION 1: ACADEMIC CLASSES */}
-            {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'academic') && academicProgs.length > 0 && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1 bg-indigo-50 text-indigo-700 rounded-lg">
-                      <GraduationCap size={16} />
-                    </div>
-                    <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌های درسی و آموزشی اصلی</h3>
-                    <span className="px-2 py-0.5 bg-indigo-100 text-indigo-800 text-[10px] font-black rounded-full">
-                      {academicProgs.length} کلاس
-                    </span>
-                  </div>
-                </div>
+            {/* Unified refined white card renderer with glowing colored indicator lamp */}
+            {(() => {
+              const renderClassStatusCard = (prog: any, kind: 'academic' | 'counseling' | 'self_reporting') => {
+                const st = getStatusCardData(prog);
+                const totalAtt = (st.presentCount || 0) + (st.absentCount || 0) + (st.lateCount || 0);
+                const presenceRate = totalAtt > 0 ? Math.round(((st.presentCount || 0) / totalAtt) * 100) : 100;
+                const teacherLabel = kind === 'counseling' ? 'مشاور' : 'استاد';
+                const gradeLabel = prog.grade || (kind === 'counseling' ? 'مشاوره' : kind === 'self_reporting' ? 'خوداظهاری' : 'عمومی');
+                const roomLabel = prog.classroomTitle || prog.location || '';
 
-                <div className={cn(
-                  "grid gap-2.5 sm:gap-3",
-                  isCompactView 
-                    ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
-                    : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                )}>
-                  {academicProgs.map(prog => {
-                    const st = getStatusCardData(prog);
-                    const totalAtt = (st.presentCount || 0) + (st.absentCount || 0) + (st.lateCount || 0);
-                    const presenceRate = totalAtt > 0 ? Math.round(((st.presentCount || 0) / totalAtt) * 100) : 100;
-
-                    if (isCompactView) {
-                      // EYE-CATCHING HIGH DENSITY COMPACT VIEW CARD (Easily view 20+ classes at once)
-                      return (
-                        <div
-                          key={prog.id}
-                          className={cn(
-                            "rounded-xl p-2 border transition-all duration-200 flex flex-col justify-between space-y-1.5 relative overflow-hidden text-[11px] shadow-xs backdrop-blur-md hover:scale-[1.03] cursor-default active:scale-[0.98] min-h-[95px]",
-                            st.cardBorder
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className={cn("px-1.5 py-0.2 text-[9px] rounded-md font-black truncate max-w-[70px]", st.gradePill)}>
-                              {prog.grade || 'عمومی'}
-                            </span>
-                            <span className={cn("px-1 py-0.2 text-[8.5px] rounded-md border flex items-center gap-0.5 font-extrabold truncate max-w-[80px]", st.badgeClass)}>
-                              {st.statusIcon}
-                              <span className="truncate">{st.badgeText.split(' ')[0]}</span>
-                            </span>
-                          </div>
-
-                          <div className="space-y-0.5 min-w-0 flex-1">
-                            <h4 className="text-[11px] font-black truncate leading-tight drop-shadow-2xs" title={prog.title}>
-                              {prog.title}
-                            </h4>
-                            <p className="text-[9.5px] opacity-90 truncate font-semibold">
-                              استاد: {getProgramTeacherName(prog)}
-                            </p>
-                            <p className="text-[9px] opacity-80 truncate">
-                              نماینده: {getProgramRepName(prog)}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-1 pt-1 border-t border-white/10">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedProgramId(prog.id);
-                                setActiveTab('record');
-                              }}
-                              className={cn("flex-1 py-0.5 px-1 rounded-md text-[9.5px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs", st.actionBtn)}
-                              title="ثبت و ویرایش"
-                            >
-                              <CheckSquare size={10} />
-                              <span>ثبت</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                              className="py-0.5 px-1 rounded-md text-[9.5px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs bg-black/25 text-white border border-white/20"
-                              title="تغییر وضعیت"
-                            >
-                              <SlidersHorizontal size={10} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    }
-
-                    // STANDARD CARD VIEW (~20% SMALLER RESIZED RATIO & TIGHTER PADDING)
-                    return (
-                      <div
-                        key={prog.id}
-                        className={cn(
-                          "rounded-2xl p-2.5 sm:p-3 border transition-all duration-200 flex flex-col justify-between space-y-2 relative overflow-hidden text-xs shadow-xs backdrop-blur-xl hover:border-white/60 hover:ring-2 hover:ring-white/30 hover:shadow-md hover:scale-[1.01] cursor-default active:scale-[0.99] min-h-[135px]",
-                          st.cardBorder
-                        )}
-                      >
-                        {/* Card Top Row */}
-                        <div className="flex items-center justify-between gap-1">
-                          <span className={cn("px-1.5 py-0.5 text-[10px] rounded-lg font-black truncate max-w-[90px] tracking-wide shadow-2xs", st.gradePill)}>
-                            {prog.grade || 'عمومی'}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {st.statusKey === 'recorded' && (
-                              <div className="flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-black/30 backdrop-blur-md text-white/95 border border-white/15 text-[9px] font-black" title={`درصد حضور: ${presenceRate}٪`}>
-                                <span>{presenceRate}٪</span>
-                              </div>
-                            )}
-                            <span className={cn("px-1.5 py-0.5 text-[9px] rounded-lg border flex items-center gap-1 font-extrabold shadow-2xs", st.badgeClass)}>
-                              {st.statusIcon}
-                              <span className="truncate max-w-[60px]">{st.badgeText}</span>
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Title & Teacher & Rep */}
-                        <div className="space-y-0.5 flex-1 min-w-0">
-                          <h4 className="text-xs sm:text-[13px] font-black leading-snug line-clamp-1 drop-shadow-xs tracking-tight" title={prog.title}>
-                            {prog.title}
-                          </h4>
-                          <div className="flex items-center gap-1 text-[10.5px] font-bold opacity-95">
-                            <User size={11} className="shrink-0 opacity-80" />
-                            <span className="truncate">استاد: {getProgramTeacherName(prog)}</span>
-                          </div>
-                          <div className="flex items-center gap-1 text-[10px] font-semibold opacity-90">
-                            <UserCheck size={10} className="shrink-0 text-emerald-300" />
-                            <span className="truncate">نماینده: {getProgramRepName(prog)}</span>
-                          </div>
-                          <div className="flex items-center gap-1 flex-wrap pt-0.5 text-[9.5px]">
-                            {prog.attendanceType === 'self_reporting' ? (
-                              <span className="px-1 py-0.2 rounded-md font-black bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
-                                خود اظهاری
-                              </span>
-                            ) : (
-                              <span className="px-1 py-0.2 rounded-md font-black bg-indigo-500/25 text-indigo-200 border border-indigo-400/40">
-                                با نماینده
-                              </span>
-                            )}
-                            {(prog.classroomTitle || prog.location) && (
-                              <span className="px-1 py-0.2 rounded-md bg-black/15 text-white/90 truncate max-w-[90px]">
-                                {prog.classroomTitle || prog.location}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Middle Stats Ribbon */}
-                        {st.statusKey === 'recorded' && (
-                          <div className={cn("grid grid-cols-3 divide-x divide-white/15 py-0.5 rounded-lg text-center font-black text-[9.5px]", st.boxBg)}>
-                            <div><span className="opacity-80">حاضر: </span>{st.presentCount}</div>
-                            <div><span className="opacity-80">غایب: </span>{st.absentCount}</div>
-                            <div><span className="opacity-80">تاخیر: </span>{st.lateCount}</div>
-                          </div>
-                        )}
-
-                        {st.statusKey === 'substitute' && (
-                          <div className={cn("py-0.5 px-1.5 rounded-lg text-[9.5px] font-extrabold truncate", st.boxBg)}>
-                            استاد جایگزین: {st.substituteName}
-                          </div>
-                        )}
-
-                        {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
-                          <div className={cn("py-0.5 px-1.5 rounded-lg text-[9.5px] font-bold truncate", st.boxBg)}>
-                            علت: {st.description}
-                          </div>
-                        )}
-
-                        {st.statusKey === 'pending' && (
-                          <div className={cn("py-0.5 text-center text-[9.5px] font-extrabold rounded-lg", st.boxBg)}>
-                            در انتظار ثبت حضور و غیاب
-                          </div>
-                        )}
-
-                        {/* Action Buttons */}
-                        <div className="grid grid-cols-2 gap-1 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedProgramId(prog.id);
-                              setActiveTab('record');
-                            }}
-                            className={cn("col-span-1 py-1 px-1.5 rounded-lg text-[10px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs", st.actionBtn)}
-                            title="ثبت و ویرایش کامل"
-                          >
-                            <CheckSquare size={10} className="shrink-0" />
-                            <span className="truncate">ثبت و ویرایش</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                            className="col-span-1 py-1 px-1.5 rounded-lg text-[10px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs bg-black/25 hover:bg-black/35 text-white border border-white/20"
-                            title="تغییر سریع وضعیت"
-                          >
-                            <SlidersHorizontal size={11} className="shrink-0" />
-                            <span className="truncate">تغییر وضعیت</span>
-                          </button>
+                if (isCompactView) {
+                  return (
+                    <div
+                      key={prog.id}
+                      className={cn(
+                        "group rounded-2xl bg-white border border-slate-200/90 p-3 flex flex-col justify-between gap-2 transition-all duration-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-[0_10px_24px_-12px_rgba(15,23,42,0.16)] min-h-[112px]",
+                        st.hoverBorder
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[10px] font-bold text-slate-500 truncate">{gradeLabel}</span>
+                        <div className="flex items-center gap-1.5 shrink-0" title={st.badgeText}>
+                          {renderStatusLamp(st.statusKey, 'sm')}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
-            {/* SECTION 2: COUNSELING CLASSES */}
-            {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'counseling') && counselingProgs.length > 0 && (
-              <div className="space-y-2.5 pt-3 border-t border-slate-200">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1 bg-amber-50 text-amber-700 rounded-lg">
-                      <Sparkles size={16} />
-                    </div>
-                    <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌ها و جلسات مشاوره و تربیتی</h3>
-                    <span className="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-black rounded-full">
-                      {counselingProgs.length} کلاس
-                    </span>
-                  </div>
-                </div>
+                      <div className="space-y-0.5 min-w-0 flex-1">
+                        <h4 className="text-[11.5px] font-black text-slate-900 truncate leading-snug" title={prog.title}>
+                          {prog.title}
+                        </h4>
+                        <p className="text-[10px] text-slate-500 truncate font-medium">
+                          {teacherLabel}: {getProgramTeacherName(prog)}
+                        </p>
+                        {kind !== 'self_reporting' ? (
+                          <p className="text-[9.5px] text-slate-400 truncate">
+                            نماینده: {getProgramRepName(prog)}
+                          </p>
+                        ) : (
+                          <p className="text-[9.5px] text-emerald-700 font-bold truncate">خوداظهاری</p>
+                        )}
+                      </div>
 
-                <div className={cn(
-                  "grid gap-2.5 sm:gap-3",
-                  isCompactView 
-                    ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
-                    : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                )}>
-                  {counselingProgs.map(prog => {
-                    const st = getStatusCardData(prog);
-                    const totalAtt = (st.presentCount || 0) + (st.absentCount || 0) + (st.lateCount || 0);
-                    const presenceRate = totalAtt > 0 ? Math.round(((st.presentCount || 0) / totalAtt) * 100) : 100;
-
-                    if (isCompactView) {
-                      // EYE-CATCHING HIGH DENSITY COMPACT VIEW CARD FOR COUNSELING
-                      return (
-                        <div
-                          key={prog.id}
-                          className={cn(
-                            "rounded-xl p-2 border transition-all duration-200 flex flex-col justify-between space-y-1.5 relative overflow-hidden text-[11px] shadow-xs backdrop-blur-md hover:scale-[1.03] cursor-default active:scale-[0.98] min-h-[95px]",
-                            st.cardBorder
-                          )}
+                      <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProgramId(prog.id);
+                            setActiveTab('record');
+                          }}
+                          className="flex-1 py-1 px-2 rounded-lg text-[10px] font-bold bg-slate-900 hover:bg-slate-800 text-white transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                          title={kind === 'self_reporting' ? 'مشاهده آمار و لیست خوداظهاری' : 'ثبت و ویرایش'}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className={cn("px-1.5 py-0.2 text-[9px] rounded-md font-black truncate max-w-[70px]", st.gradePill)}>
-                              {prog.grade || 'مشاوره'}
-                            </span>
-                            <span className={cn("px-1 py-0.2 text-[8.5px] rounded-md border flex items-center gap-0.5 font-extrabold truncate max-w-[80px]", st.badgeClass)}>
-                              {st.statusIcon}
-                              <span className="truncate">{st.badgeText.split(' ')[0]}</span>
-                            </span>
-                          </div>
+                          <span>{kind === 'self_reporting' ? 'مشاهده' : 'ثبت'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
+                          className="py-1 px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all flex items-center justify-center cursor-pointer active:scale-[0.97]"
+                          title="تغییر سریع وضعیت"
+                        >
+                          <SlidersHorizontal size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
 
-                          <div className="space-y-0.5 min-w-0 flex-1">
-                            <h4 className="text-[11px] font-black truncate leading-tight drop-shadow-2xs" title={prog.title}>
-                              {prog.title}
-                            </h4>
-                            <p className="text-[9.5px] opacity-90 truncate font-semibold">
-                              مشاور: {getProgramTeacherName(prog)}
-                            </p>
-                            <p className="text-[9px] opacity-80 truncate">
-                              نماینده: {getProgramRepName(prog)}
-                            </p>
-                          </div>
+                return (
+                  <div
+                    key={prog.id}
+                    className={cn(
+                      "group rounded-2xl bg-white border border-slate-200/90 overflow-hidden flex flex-col justify-between transition-all duration-200 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-[0_14px_30px_-14px_rgba(15,23,42,0.16)] hover:-translate-y-0.5 min-h-[178px]",
+                      st.hoverBorder
+                    )}
+                  >
+                    {/* Subtle thin top hairline color key */}
+                    <div className={cn("h-1 w-full opacity-90", st.topRule)} />
 
-                          <div className="flex items-center gap-1 pt-1 border-t border-white/10">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedProgramId(prog.id);
-                                setActiveTab('record');
-                              }}
-                              className={cn("flex-1 py-0.5 px-1 rounded-md text-[9.5px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs", st.actionBtn)}
-                              title="ثبت و ویرایش"
-                            >
-                              <CheckSquare size={10} />
-                              <span>ثبت</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                              className="py-0.5 px-1 rounded-md text-[9.5px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs bg-black/25 text-white border border-white/20"
-                              title="تغییر وضعیت"
-                            >
-                              <SlidersHorizontal size={10} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    }
-
-                    // STANDARD VIEW CARD FOR COUNSELING (~20% SMALLER RATIO)
-                    return (
-                      <div
-                        key={prog.id}
-                        className={cn(
-                          "rounded-2xl p-2.5 sm:p-3 border transition-all duration-200 flex flex-col justify-between space-y-2 relative overflow-hidden text-xs shadow-xs backdrop-blur-xl hover:border-white/60 hover:ring-2 hover:ring-white/30 hover:shadow-md hover:scale-[1.01] cursor-default active:scale-[0.99] min-h-[135px]",
-                          st.cardBorder
-                        )}
-                      >
-                        {/* Card Top Row */}
-                        <div className="flex items-center justify-between gap-1">
-                          <span className={cn("px-1.5 py-0.5 text-[10px] rounded-lg font-black truncate max-w-[90px] tracking-wide shadow-2xs", st.gradePill)}>
-                            {prog.grade || 'مشاوره'}
+                    <div className="p-3.5 flex flex-col justify-between gap-2.5 flex-1">
+                      {/* Header Row: Lamp + Status Label | Grade & Rate */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {renderStatusLamp(st.statusKey, 'md')}
+                          <span className={cn("text-[11px] font-black truncate", st.labelColor)}>
+                            {st.badgeText}
                           </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {st.statusKey === 'recorded' && (
-                              <div className="flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-black/30 backdrop-blur-md text-white/95 border border-white/15 text-[9px] font-black" title={`درصد حضور: ${presenceRate}٪`}>
-                                <span>{presenceRate}٪</span>
-                              </div>
-                            )}
-                            <span className={cn("px-1.5 py-0.5 text-[9px] rounded-lg border flex items-center gap-1 font-extrabold shadow-2xs", st.badgeClass)}>
-                              {st.statusIcon}
-                              <span className="truncate max-w-[60px]">{st.badgeText}</span>
-                            </span>
-                          </div>
                         </div>
-
-                        {/* Title & Teacher & Rep */}
-                        <div className="space-y-0.5 flex-1 min-w-0">
-                          <h4 className="text-xs sm:text-[13px] font-black leading-snug line-clamp-1 drop-shadow-xs tracking-tight" title={prog.title}>
-                            {prog.title}
-                          </h4>
-                          <div className="flex items-center gap-1 text-[10.5px] font-bold opacity-95">
-                            <User size={11} className="shrink-0 opacity-80" />
-                            <span className="truncate">مشاور/استاد: {getProgramTeacherName(prog)}</span>
-                          </div>
-                          <div className="flex items-center gap-1 text-[10px] font-semibold opacity-90">
-                            <UserCheck size={10} className="shrink-0 text-emerald-300" />
-                            <span className="truncate">نماینده: {getProgramRepName(prog)}</span>
-                          </div>
-                          <div className="flex items-center gap-1 flex-wrap pt-0.5 text-[9.5px]">
-                            {prog.attendanceType === 'self_reporting' ? (
-                              <span className="px-1 py-0.2 rounded-md font-black bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
-                                خود اظهاری
+                        <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-500 shrink-0">
+                          <span>{gradeLabel}</span>
+                          {st.statusKey === 'recorded' && (
+                            <>
+                              <span aria-hidden="true" className="text-slate-300">·</span>
+                              <span className="font-mono tabular-nums text-emerald-700 font-black" title={`درصد حضور: ${presenceRate}٪`}>
+                                {presenceRate}٪
                               </span>
-                            ) : (
-                              <span className="px-1 py-0.2 rounded-md font-black bg-indigo-500/25 text-indigo-200 border border-indigo-400/40">
-                                با نماینده
-                              </span>
-                            )}
-                            {(prog.classroomTitle || prog.location) && (
-                              <span className="px-1 py-0.2 rounded-md bg-black/15 text-white/90 truncate max-w-[90px]">
-                                {prog.classroomTitle || prog.location}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Middle Stats Ribbon */}
-                        {st.statusKey === 'recorded' && (
-                          <div className={cn("grid grid-cols-3 divide-x divide-white/15 py-1 rounded-xl text-center font-black text-[10px]", st.boxBg)}>
-                            <div><span className="opacity-80">حاضر: </span>{st.presentCount}</div>
-                            <div><span className="opacity-80">غایب: </span>{st.absentCount}</div>
-                            <div><span className="opacity-80">تاخیر: </span>{st.lateCount}</div>
-                          </div>
-                        )}
-
-                        {st.statusKey === 'substitute' && (
-                          <div className={cn("py-1 px-2 rounded-xl text-[10px] font-extrabold truncate", st.boxBg)}>
-                            استاد جایگزین: {st.substituteName}
-                          </div>
-                        )}
-
-                        {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
-                          <div className={cn("py-1 px-2 rounded-xl text-[10px] font-bold truncate", st.boxBg)}>
-                            علت: {st.description}
-                          </div>
-                        )}
-
-                        {st.statusKey === 'pending' && (
-                          <div className={cn("py-1 text-center text-[10px] font-extrabold rounded-xl", st.boxBg)}>
-                            در انتظار ثبت حضور و غیاب
-                          </div>
-                        )}
-
-                        {/* Action Buttons */}
-                        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedProgramId(prog.id);
-                              setActiveTab('record');
-                            }}
-                            className={cn("col-span-1 py-1.5 px-2 rounded-xl text-[10.5px] font-black transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer shadow-2xs", st.actionBtn)}
-                            title="ثبت و ویرایش کامل"
-                          >
-                            <CheckSquare size={11} className="shrink-0" />
-                            <span className="truncate">ثبت و ویرایش</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                            className="col-span-1 py-1.5 px-2 rounded-xl text-[10.5px] font-black transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer shadow-2xs bg-black/25 hover:bg-black/35 text-white border border-white/20"
-                            title="تغییر سریع وضعیت"
-                          >
-                            <SlidersHorizontal size={11} className="shrink-0" />
-                            <span className="truncate">تغییر وضعیت</span>
-                          </button>
+                            </>
+                          )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
-            {/* SECTION 3: SELF-REPORTING CLASSES (کلاس‌های با ثبت خوداظهاری توسط طلاب - اصلاح ۳) */}
-            {selfReportingProgs.length > 0 && (
-              <div className="space-y-2.5 pt-4 border-t-2 border-emerald-300">
-                <div className="flex items-center justify-between border-b border-emerald-200 pb-2">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1 bg-emerald-100 text-emerald-800 rounded-lg">
-                      <UserCheck size={16} />
-                    </div>
-                    <h3 className="text-xs sm:text-sm font-black text-emerald-950">
-                      کلاس‌های با ثبت خوداظهاری توسط طلاب
-                    </h3>
-                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-black rounded-full border border-emerald-300">
-                      {selfReportingProgs.length} کلاس خوداظهاری
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                    ثبت حضور مستقیم در پنل شخصی هر طلبه
-                  </span>
-                </div>
-
-                <div className={cn(
-                  "grid gap-2.5 sm:gap-3",
-                  isCompactView 
-                    ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
-                    : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                )}>
-                  {selfReportingProgs.map(prog => {
-                    const st = getStatusCardData(prog);
-                    const totalAtt = (st.presentCount || 0) + (st.absentCount || 0) + (st.lateCount || 0);
-                    const presenceRate = totalAtt > 0 ? Math.round(((st.presentCount || 0) / totalAtt) * 100) : 100;
-
-                    if (isCompactView) {
-                      return (
-                        <div
-                          key={prog.id}
-                          className={cn(
-                            "rounded-xl p-2 border transition-all duration-200 flex flex-col justify-between space-y-1.5 relative overflow-hidden text-[11px] shadow-xs backdrop-blur-md hover:scale-[1.03] cursor-default active:scale-[0.98] min-h-[95px]",
-                            st.cardBorder
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className={cn("px-1.5 py-0.2 text-[9px] rounded-md font-black truncate max-w-[70px]", st.gradePill)}>
-                              {prog.grade || 'خوداظهاری'}
-                            </span>
-                            <span className={cn("px-1 py-0.2 text-[8.5px] rounded-md border flex items-center gap-0.5 font-extrabold truncate max-w-[80px]", st.badgeClass)}>
-                              {st.statusIcon}
-                              <span className="truncate">{st.badgeText.split(' ')[0]}</span>
-                            </span>
-                          </div>
-
-                          <div className="space-y-0.5 min-w-0 flex-1">
-                            <h4 className="text-[11px] font-black truncate leading-tight drop-shadow-2xs" title={prog.title}>
-                              {prog.title}
-                            </h4>
-                            <p className="text-[9.5px] opacity-90 truncate font-semibold">
-                              استاد: {getProgramTeacherName(prog)}
-                            </p>
-                            <span className="text-[8.5px] px-1 py-0.2 bg-emerald-500/20 text-emerald-950 font-bold rounded">
-                              خوداظهاری
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1 pt-1 border-t border-white/10">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedProgramId(prog.id);
-                                setActiveTab('record');
-                              }}
-                              className="flex-1 py-0.5 px-1 rounded-md text-[9.5px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs bg-white text-slate-800"
-                              title="مشاهده آمار و لیست خوداظهاری"
-                            >
-                              <CheckSquare size={10} />
-                              <span>مشاهده</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                              className="py-0.5 px-1 rounded-md text-[9.5px] font-black transition-all flex items-center justify-center gap-0.5 active:scale-95 cursor-pointer shadow-2xs bg-black/25 text-white border border-white/20"
-                              title="تغییر وضعیت"
-                            >
-                              <SlidersHorizontal size={10} />
-                            </button>
-                          </div>
+                      {/* Title & Quiet Metadata */}
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <h4 className="text-[13px] font-black text-slate-900 leading-snug line-clamp-1" title={prog.title}>
+                          {prog.title}
+                        </h4>
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                          <User size={12} className="shrink-0 text-slate-400" />
+                          <span className="truncate">{teacherLabel}: {getProgramTeacherName(prog)}</span>
                         </div>
-                      );
-                    }
-
-                    return (
-                      <div
-                        key={prog.id}
-                        className={cn(
-                          "rounded-2xl p-2.5 sm:p-3 border transition-all duration-200 flex flex-col justify-between space-y-2 relative overflow-hidden text-xs shadow-xs backdrop-blur-xl hover:border-white/60 hover:ring-2 hover:ring-white/30 hover:shadow-md hover:scale-[1.01] cursor-default active:scale-[0.99] min-h-[135px]",
-                          st.cardBorder
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className={cn("px-1.5 py-0.5 text-[10px] rounded-lg font-black truncate max-w-[90px] tracking-wide shadow-2xs", st.gradePill)}>
-                            {prog.grade || 'خوداظهاری'}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {st.statusKey === 'recorded' && (
-                              <div className="flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-black/30 backdrop-blur-md text-white/95 border border-white/15 text-[9px] font-black" title={`درصد حضور: ${presenceRate}٪`}>
-                                <span>{presenceRate}٪</span>
-                              </div>
-                            )}
-                            <span className={cn("px-1.5 py-0.5 text-[9px] rounded-lg border flex items-center gap-1 font-extrabold shadow-2xs", st.badgeClass)}>
-                              {st.statusIcon}
-                              <span className="truncate max-w-[60px]">{st.badgeText}</span>
-                            </span>
+                        {kind !== 'self_reporting' ? (
+                          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500">
+                            <UserCheck size={11} className="shrink-0 text-slate-400" />
+                            <span className="truncate">نماینده: {getProgramRepName(prog)}</span>
                           </div>
-                        </div>
-
-                        <div className="space-y-0.5 flex-1 min-w-0">
-                          <h4 className="text-xs sm:text-[13px] font-black leading-snug line-clamp-1 drop-shadow-xs tracking-tight" title={prog.title}>
-                            {prog.title}
-                          </h4>
-                          <div className="flex items-center gap-1 text-[10.5px] font-bold opacity-95">
-                            <User size={11} className="shrink-0 opacity-80" />
-                            <span className="truncate">استاد: {getProgramTeacherName(prog)}</span>
-                          </div>
-                          <div className="flex items-center gap-1 text-[9.5px] font-bold text-emerald-900 bg-emerald-100/70 px-1.5 py-0.5 rounded-md w-fit">
-                            <UserCheck size={11} className="text-emerald-700" />
+                        ) : (
+                          <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-emerald-700">
+                            <UserCheck size={11} className="shrink-0 text-emerald-600" />
                             <span>شیوه: خوداظهاری طلاب</span>
                           </div>
-                        </div>
-
-                        {st.statusKey === 'recorded' && (
-                          <div className={cn("grid grid-cols-3 divide-x divide-white/15 py-1 rounded-xl text-center font-black text-[10px]", st.boxBg)}>
-                            <div><span className="opacity-80">حاضر: </span>{st.presentCount}</div>
-                            <div><span className="opacity-80">غایب: </span>{st.absentCount}</div>
-                            <div><span className="opacity-80">تاخیر: </span>{st.lateCount}</div>
-                          </div>
                         )}
-
-                        {st.statusKey === 'substitute' && (
-                          <div className={cn("py-1 px-2 rounded-xl text-[10px] font-extrabold truncate", st.boxBg)}>
-                            استاد جایگزین: {st.substituteName}
-                          </div>
-                        )}
-
-                        {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
-                          <div className={cn("py-1 px-2 rounded-xl text-[10px] font-bold truncate", st.boxBg)}>
-                            علت: {st.description}
-                          </div>
-                        )}
-
-                        {st.statusKey === 'pending' && (
-                          <div className={cn("py-1 text-center text-[10px] font-extrabold rounded-xl", st.boxBg)}>
-                            در انتظار ثبت خوداظهاری طلاب
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-white/15">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedProgramId(prog.id);
-                              setActiveTab('record');
-                            }}
-                            className="col-span-2 py-1.5 px-2 rounded-xl text-[10.5px] font-black transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer shadow-xs bg-white text-slate-900 hover:bg-slate-50"
-                            title="مشاهده آمار و جزئیات خوداظهاری"
-                          >
-                            <CheckSquare size={12} className="shrink-0 text-emerald-600" />
-                            <span className="truncate">مشاهده و مدیریت</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
-                            className="col-span-1 py-1.5 px-2 rounded-xl text-[10.5px] font-black transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer shadow-2xs bg-black/25 hover:bg-black/35 text-white border border-white/20"
-                            title="تغییر سریع وضعیت"
-                          >
-                            <SlidersHorizontal size={11} className="shrink-0" />
-                            <span className="truncate">تغییر وضعیت</span>
-                          </button>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-medium truncate">
+                          <span>{prog.attendanceType === 'self_reporting' ? 'خوداظهاری' : 'ثبت نماینده'}</span>
+                          {roomLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">{roomLabel}</span>
+                            </>
+                          )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+
+                      {/* Clean Status Summary Ribbon */}
+                      {st.statusKey === 'recorded' && (
+                        <div className={cn("grid grid-cols-3 divide-x divide-slate-200/70 py-1.5 rounded-xl border text-center text-[10.5px] font-bold font-mono tabular-nums", st.stripBg)}>
+                          <div className="text-emerald-700"><span className="font-vazir font-medium text-slate-500">حاضر </span>{st.presentCount}</div>
+                          <div className="text-rose-600"><span className="font-vazir font-medium text-slate-500">غایب </span>{st.absentCount}</div>
+                          <div className="text-amber-700"><span className="font-vazir font-medium text-slate-500">تاخیر </span>{st.lateCount}</div>
+                        </div>
+                      )}
+
+                      {st.statusKey === 'substitute' && (
+                        <div className={cn("py-1.5 px-2.5 rounded-xl border text-[10.5px] font-bold truncate", st.stripBg)}>
+                          جایگزین: {st.substituteName}
+                        </div>
+                      )}
+
+                      {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
+                        <div className={cn("py-1.5 px-2.5 rounded-xl border text-[10.5px] font-semibold truncate", st.stripBg)} title={st.description}>
+                          {st.description}
+                        </div>
+                      )}
+
+                      {st.statusKey === 'pending' && (
+                        <div className={cn("py-1.5 text-center rounded-xl border text-[10.5px] font-bold", st.stripBg)}>
+                          {kind === 'self_reporting' ? 'در انتظار خوداظهاری طلاب' : 'در انتظار ثبت حضور و غیاب'}
+                        </div>
+                      )}
+
+                      {/* Action Buttons */}
+                      <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProgramId(prog.id);
+                            setActiveTab('record');
+                          }}
+                          className="flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-black bg-slate-900 hover:bg-indigo-700 text-white transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+                          title={kind === 'self_reporting' ? 'مشاهده آمار و جزئیات خوداظهاری' : 'ثبت و ویرایش کامل'}
+                        >
+                          <CheckSquare size={12} className="shrink-0" />
+                          <span className="truncate">{kind === 'self_reporting' ? 'مشاهده و مدیریت' : 'ثبت و ویرایش'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setQuickStatusModal({ prog, initialMode: st.statusKey })}
+                          className="py-1.5 px-2.5 rounded-xl text-[10.5px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98] shrink-0"
+                          title="تغییر سریع وضعیت"
+                        >
+                          <SlidersHorizontal size={12} className="shrink-0" />
+                          <span className="truncate">وضعیت</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              };
+
+              return (
+                <>
+                  {/* SECTION 1: ACADEMIC CLASSES */}
+                  {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'academic') && academicProgs.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <div className="flex items-center gap-2">
+                          <GraduationCap size={17} className="text-indigo-600" />
+                          <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌های درسی و آموزشی اصلی</h3>
+                          <span className="text-xs text-slate-400 font-bold font-mono tabular-nums">· {academicProgs.length}</span>
+                        </div>
+                      </div>
+
+                      <div className={cn(
+                        "grid gap-3",
+                        isCompactView 
+                          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
+                          : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                      )}>
+                        {academicProgs.map(prog => renderClassStatusCard(prog, 'academic'))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SECTION 2: COUNSELING CLASSES */}
+                  {(classStatusCategoryTab === 'all' || classStatusCategoryTab === 'counseling') && counselingProgs.length > 0 && (
+                    <div className="space-y-3 pt-4 border-t border-slate-200">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <div className="flex items-center gap-2">
+                          <Sparkles size={17} className="text-amber-600" />
+                          <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌ها و جلسات مشاوره و تربیتی</h3>
+                          <span className="text-xs text-slate-400 font-bold font-mono tabular-nums">· {counselingProgs.length}</span>
+                        </div>
+                      </div>
+
+                      <div className={cn(
+                        "grid gap-3",
+                        isCompactView 
+                          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
+                          : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                      )}>
+                        {counselingProgs.map(prog => renderClassStatusCard(prog, 'counseling'))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SECTION 3: SELF-REPORTING CLASSES */}
+                  {selfReportingProgs.length > 0 && (
+                    <div className="space-y-3 pt-4 border-t border-slate-200">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2 gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                          <UserCheck size={17} className="text-emerald-600" />
+                          <h3 className="text-xs sm:text-sm font-black text-slate-900">کلاس‌های با ثبت خوداظهاری توسط طلاب</h3>
+                          <span className="text-xs text-slate-400 font-bold font-mono tabular-nums">· {selfReportingProgs.length}</span>
+                        </div>
+                        <span className="text-[11px] text-emerald-700 font-medium">
+                          ثبت حضور مستقیم در پنل شخصی هر طلبه
+                        </span>
+                      </div>
+
+                      <div className={cn(
+                        "grid gap-3",
+                        isCompactView 
+                          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" 
+                          : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                      )}>
+                        {selfReportingProgs.map(prog => renderClassStatusCard(prog, 'self_reporting'))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         );
       })()}
@@ -4554,7 +4360,9 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                   type="button"
                   onClick={() => {
                     setIsCancelled(true);
+                    setCancellationType(currentHoliday.typeName || 'تعطیلی رسمی');
                     setCancellationReason(`تعطیلی تقویم آموزشی: ${currentHoliday.title}`);
+                    setIsPaidCancellation(Boolean(currentHoliday.isPaidHoliday));
                   }}
                   className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs shrink-0 cursor-pointer flex items-center gap-1.5"
                 >
@@ -4756,19 +4564,59 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                   <motion.div 
                     initial={{ opacity: 0, height: 0 }} 
                     animate={{ opacity: 1, height: 'auto' }}
-                    className="pt-2 border-t border-rose-200/80 space-y-2"
+                    className="pt-2 border-t border-rose-200/80 space-y-2.5"
                   >
-                    <label className="block text-xs font-bold text-rose-900">
-                      علت عدم برگزاری کلاس:
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-rose-900">
+                        نوع تعطیلی:
+                      </label>
+                      <select
+                        disabled={isDateLockedForRepresentative || isAttendanceReadOnlyForGradeSupervisor}
+                        value={cancellationType}
+                        onChange={(e) => setCancellationType(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-rose-300 rounded-xl bg-white outline-none focus:ring-2 focus:ring-rose-500 font-bold text-slate-800 cursor-pointer disabled:opacity-60"
+                      >
+                        {cancellationTypeOptions.map(opt => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <label className={cn(
+                      "flex items-center gap-2.5 p-2.5 rounded-xl border transition-all select-none",
+                      isPaidCancellation
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-950"
+                        : "bg-white border-rose-200 text-slate-700",
+                      (isDateLockedForRepresentative || isAttendanceReadOnlyForGradeSupervisor) ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:bg-emerald-50/50"
+                    )}>
+                      <input
+                        type="checkbox"
+                        disabled={isDateLockedForRepresentative || isAttendanceReadOnlyForGradeSupervisor}
+                        checked={isPaidCancellation}
+                        onChange={(e) => setIsPaidCancellation(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600 cursor-pointer"
+                      />
+                      <div className="space-y-0.5">
+                        <span className="block text-xs font-black">به همراه حق‌الزحمه</span>
+                        <span className="block text-[10.5px] font-medium opacity-80">
+                          این تعطیلی (مناسبتی یا غیرمناسبتی) در محاسبه حق‌الزحمه استاد لحاظ شود
+                        </span>
+                      </div>
                     </label>
-                    <input
-                      type="text"
-                      disabled={isDateLockedForRepresentative}
-                      placeholder="مثلاً: تعطیلی رسمی، مراسم، فوق‌برنامه..."
-                      className="w-full px-3.5 py-2 text-xs border border-rose-300 rounded-xl bg-white outline-none focus:ring-2 focus:ring-rose-500 font-medium text-slate-800"
-                      value={cancellationReason}
-                      onChange={(e) => setCancellationReason(e.target.value)}
-                    />
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-rose-900">
+                        علت / توضیح عدم برگزاری کلاس:
+                      </label>
+                      <input
+                        type="text"
+                        disabled={isDateLockedForRepresentative}
+                        placeholder="مثلاً: تعطیلی رسمی، مراسم، فوق‌برنامه..."
+                        className="w-full px-3.5 py-2 text-xs border border-rose-300 rounded-xl bg-white outline-none focus:ring-2 focus:ring-rose-500 font-medium text-slate-800"
+                        value={cancellationReason}
+                        onChange={(e) => setCancellationReason(e.target.value)}
+                      />
+                    </div>
                   </motion.div>
                 )}
               </div>
@@ -5269,6 +5117,21 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
             <div className="bg-rose-50/50 p-8 rounded-2xl border border-rose-200 text-center space-y-2">
               <UserX size={40} className="text-rose-400 mx-auto" />
               <h4 className="text-sm font-black text-rose-900">کلاس در تاریخ {selectedDate} لغو شده است</h4>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {cancellationType && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-rose-100 text-rose-900 border border-rose-200 text-[11px] font-bold">
+                    نوع: {cancellationType}
+                  </span>
+                )}
+                <span className={cn(
+                  "px-2.5 py-0.5 rounded-lg text-[11px] font-black border",
+                  isPaidCancellation
+                    ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                    : "bg-slate-100 text-slate-700 border-slate-200"
+                )}>
+                  {isPaidCancellation ? 'به همراه حق‌الزحمه' : 'بدون حق‌الزحمه'}
+                </span>
+              </div>
               <p className="text-xs text-rose-700 font-medium">
                 علت ثبت‌شده: {cancellationReason || 'بدون درج علت مشخص'}
               </p>
@@ -7739,7 +7602,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
 
                 {/* Option 1: Mark Cancelled (Brown/Cream) */}
                 <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/50 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-black text-[#5C4027] flex items-center gap-1.5">
                       <XCircle size={15} />
                       <span>اعلام عدم تشکیل / تعطیلی جلسه (کارت کرمی)</span>
@@ -7747,11 +7610,36 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                     <button
                       type="button"
                       disabled={quickIsSubmitting}
-                      onClick={() => handleQuickMarkCancelled(quickStatusModal.prog, quickCancelReason)}
-                      className="px-3.5 py-1.5 bg-[#5C4027] hover:bg-[#47311D] text-white rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs disabled:opacity-50"
+                      onClick={() => handleQuickMarkCancelled(quickStatusModal.prog, quickCancelReason, quickCancelType, quickCancelIsPaid)}
+                      className="px-3.5 py-1.5 bg-[#5C4027] hover:bg-[#47311D] text-white rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs disabled:opacity-50 shrink-0"
                     >
                       ثبت تعطیلی
                     </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={quickCancelType}
+                      onChange={(e) => setQuickCancelType(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-amber-200 rounded-xl bg-white focus:outline-none focus:ring-1 focus:ring-amber-500 font-bold text-slate-800 cursor-pointer"
+                    >
+                      {cancellationTypeOptions.map(opt => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                    <label className={cn(
+                      "flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer select-none transition-all",
+                      quickCancelIsPaid
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                        : "bg-white border-amber-200 text-slate-700 hover:bg-emerald-50/40"
+                    )}>
+                      <input
+                        type="checkbox"
+                        checked={quickCancelIsPaid}
+                        onChange={(e) => setQuickCancelIsPaid(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600 cursor-pointer"
+                      />
+                      <span>به همراه حق‌الزحمه</span>
+                    </label>
                   </div>
                   <input
                     type="text"
