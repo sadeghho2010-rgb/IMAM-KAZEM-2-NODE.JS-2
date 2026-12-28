@@ -149,7 +149,7 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
   const [classStatusGradeFilter, setClassStatusGradeFilter] = useState<string>('all');
   const [classStatusSearchQuery, setClassStatusSearchQuery] = useState<string>('');
   const [classStatusCategoryTab, setClassStatusCategoryTab] = useState<'all' | 'academic' | 'counseling'>('all');
-  const [classStatusColorFilter, setClassStatusColorFilter] = useState<'all' | 'pending' | 'recorded' | 'substitute' | 'cancelled'>('all');
+  const [classStatusColorFilter, setClassStatusColorFilter] = useState<'all' | 'recorded' | 'in_progress' | 'waiting' | 'substitute' | 'cancelled' | 'missing'>('all');
   const [attendanceMethodFilter, setAttendanceMethodFilter] = useState<'all' | 'representative' | 'self_reporting'>('all');
   const [rosterRecordMethodFilter, setRosterRecordMethodFilter] = useState<'all' | 'representative' | 'self_reporting'>('all');
   const [isStudentSelfReportingOpen, setIsStudentSelfReportingOpen] = useState<boolean>(false);
@@ -164,6 +164,14 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
   });
   const [copiedRepKey, setCopiedRepKey] = useState<string | null>(null);
   const [copiedTeacherKey, setCopiedTeacherKey] = useState<string | null>(null);
+  const [liveNowTick, setLiveNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLiveNowTick(Date.now());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Quick Class Status Card Change Modal
   const [quickStatusModal, setQuickStatusModal] = useState<{ prog: any; initialMode?: string } | null>(null);
@@ -760,6 +768,65 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
     const rawTime = cleanTime(p.time || p.timeSlot || p.scheduleTime);
     if (rawTime) return toFa(rawTime.replace(/\s*(تا|-)\s*/g, ' – '));
     return '';
+  };
+
+  const parseTimeTokenToMinutes = (raw: any): number | null => {
+    if (!raw) return null;
+    const eng = toEnglishDigits(String(raw).trim());
+    if (!eng) return null;
+    const hm = eng.match(/(\d{1,2})\s*[:：.]\s*(\d{1,2})/);
+    if (hm) {
+      const h = Number(hm[1]);
+      const m = Number(hm[2]);
+      if (Number.isFinite(h) && Number.isFinite(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+        return h * 60 + m;
+      }
+    }
+    const hOnly = eng.match(/^(\d{1,2})(?:\s*(?:صبح|عصر|بعدازظهر))?$/);
+    if (hOnly) {
+      const h = Number(hOnly[1]);
+      if (Number.isFinite(h) && h >= 0 && h <= 23) return h * 60;
+    }
+    const anyHour = eng.match(/(\d{1,2})/);
+    if (anyHour) {
+      const h = Number(anyHour[1]);
+      if (Number.isFinite(h) && h >= 0 && h <= 23) return h * 60;
+    }
+    return null;
+  };
+
+  const getProgramTimeRange = (p: any): { startMin: number | null; endMin: number | null } => {
+    if (!p) return { startMin: null, endMin: null };
+    let startMin = parseTimeTokenToMinutes(p.startTime || p.timeStart);
+    let endMin = parseTimeTokenToMinutes(p.endTime || p.timeEnd);
+
+    if (startMin === null) {
+      const rawCombined = String(p.time || p.timeSlot || p.scheduleTime || '').trim();
+      if (rawCombined) {
+        const eng = toEnglishDigits(rawCombined);
+        const parts = eng.split(/\s*(?:تا|[-–—]|to|\/)\s*/i).map(s => s.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          startMin = parseTimeTokenToMinutes(parts[0]);
+          if (endMin === null) {
+            endMin = parseTimeTokenToMinutes(parts[1]);
+          }
+        } else if (parts.length === 1) {
+          startMin = parseTimeTokenToMinutes(parts[0]);
+        }
+      }
+    }
+
+    if (startMin !== null) {
+      if (endMin === null || endMin === startMin) {
+        endMin = startMin + 60;
+      } else if (endMin < startMin) {
+        const tmp = startMin;
+        startMin = endMin;
+        endMin = tmp;
+      }
+    }
+
+    return { startMin, endMin };
   };
 
   const handleCopyTeacherPhone = (prog: any, e?: React.MouseEvent) => {
@@ -3714,10 +3781,83 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
             };
           }
 
+          const todayStr = getTodayShamsi();
+          const dateCmp = compareShamsi(selectedDate, todayStr);
+
+          if (dateCmp < 0) {
+            return {
+              statusKey: 'missing',
+              badgeText: 'عدم ثبت',
+              shortLabel: 'عدم ثبت',
+              description: '',
+              isPaid: false,
+              presentCount: 0,
+              absentCount: 0,
+              lateCount: 0,
+              totalCount: 0,
+              substituteName: '',
+              notes: ''
+            };
+          }
+
+          if (dateCmp > 0) {
+            return {
+              statusKey: 'waiting',
+              badgeText: 'در حال انتظار',
+              shortLabel: 'در حال انتظار',
+              description: '',
+              isPaid: false,
+              presentCount: 0,
+              absentCount: 0,
+              lateCount: 0,
+              totalCount: 0,
+              substituteName: '',
+              notes: ''
+            };
+          }
+
+          const nowDate = new Date(liveNowTick);
+          const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+          const { startMin, endMin } = getProgramTimeRange(prog);
+
+          if (startMin === null || nowMinutes < startMin) {
+            return {
+              statusKey: 'waiting',
+              badgeText: 'در حال انتظار',
+              shortLabel: 'در حال انتظار',
+              description: '',
+              isPaid: false,
+              presentCount: 0,
+              absentCount: 0,
+              lateCount: 0,
+              totalCount: 0,
+              substituteName: '',
+              notes: ''
+            };
+          }
+
+          if (endMin !== null && nowMinutes < endMin) {
+            const elapsedPct = Math.max(0, Math.min(100, Math.round(((nowMinutes - startMin) / Math.max(1, endMin - startMin)) * 100)));
+            return {
+              statusKey: 'in_progress',
+              badgeText: 'در حال برگزاری',
+              shortLabel: 'در حال برگزاری',
+              description: '',
+              isPaid: false,
+              presentCount: 0,
+              absentCount: 0,
+              lateCount: 0,
+              totalCount: 0,
+              substituteName: '',
+              notes: '',
+              elapsedPct
+            };
+          }
+
           return {
-            statusKey: 'pending',
-            badgeText: 'ثبت‌نشده',
-            shortLabel: 'ثبت‌نشده',
+            statusKey: 'missing',
+            badgeText: 'عدم ثبت',
+            shortLabel: 'عدم ثبت',
             description: '',
             isPaid: false,
             presentCount: 0,
@@ -3752,16 +3892,20 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
 
         // Accurate stats metrics calculated across all matching classes in this day
         let totalRec = 0;
+        let totalLive = 0;
+        let totalWait = 0;
         let totalSub = 0;
         let totalCanc = 0;
-        let totalPend = 0;
+        let totalMiss = 0;
 
         basePrograms.forEach(p => {
           const st = getStatusCardData(p);
           if (st.statusKey === 'recorded') totalRec++;
+          else if (st.statusKey === 'in_progress') totalLive++;
+          else if (st.statusKey === 'waiting') totalWait++;
           else if (st.statusKey === 'substitute') totalSub++;
           else if (st.statusKey === 'cancelled' || st.statusKey === 'holiday') totalCanc++;
-          else if (st.statusKey === 'pending') totalPend++;
+          else if (st.statusKey === 'missing') totalMiss++;
         });
 
         // Apply Card Color / Status Filter & Attendance Method Filter
@@ -3776,9 +3920,11 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
           if (classStatusColorFilter === 'all') return true;
           const st = getStatusCardData(p);
           if (classStatusColorFilter === 'recorded') return st.statusKey === 'recorded';
+          if (classStatusColorFilter === 'in_progress') return st.statusKey === 'in_progress';
+          if (classStatusColorFilter === 'waiting') return st.statusKey === 'waiting';
           if (classStatusColorFilter === 'substitute') return st.statusKey === 'substitute';
           if (classStatusColorFilter === 'cancelled') return st.statusKey === 'cancelled' || st.statusKey === 'holiday';
-          if (classStatusColorFilter === 'pending') return st.statusKey === 'pending';
+          if (classStatusColorFilter === 'missing') return st.statusKey === 'missing';
           return true;
         });
 
@@ -3880,9 +4026,11 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                   {[
                     { key: 'all' as const, label: 'همه', count: basePrograms.length, dot: null, idleClass: 'bg-slate-100 text-slate-700 border-slate-200/90 hover:bg-slate-200/80', activeClass: 'bg-blue-600 text-white border-blue-600 shadow-sm shadow-blue-500/25' },
                     { key: 'recorded' as const, label: 'ثبت‌شده', count: totalRec, dot: 'bg-emerald-500', idleClass: 'bg-white text-emerald-800 border-slate-200/90 hover:border-emerald-300 hover:bg-emerald-50/50', activeClass: 'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-500/25' },
-                    { key: 'substitute' as const, label: 'جایگزین', count: totalSub, dot: 'bg-sky-500', idleClass: 'bg-white text-sky-800 border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/50', activeClass: 'bg-sky-600 text-white border-sky-600 shadow-sm shadow-sky-500/25' },
+                    { key: 'in_progress' as const, label: 'در حال برگزاری', count: totalLive, dot: 'bg-cyan-500', idleClass: 'bg-white text-cyan-800 border-slate-200/90 hover:border-cyan-300 hover:bg-cyan-50/50', activeClass: 'bg-cyan-600 text-white border-cyan-600 shadow-sm shadow-cyan-500/25' },
+                    { key: 'waiting' as const, label: 'در حال انتظار', count: totalWait, dot: 'bg-slate-500', idleClass: 'bg-white text-slate-700 border-slate-200/90 hover:border-slate-300 hover:bg-slate-100/70', activeClass: 'bg-slate-600 text-white border-slate-600 shadow-sm shadow-slate-500/25' },
+                    { key: 'substitute' as const, label: 'جایگزین', count: totalSub, dot: 'bg-indigo-500', idleClass: 'bg-white text-indigo-800 border-slate-200/90 hover:border-indigo-300 hover:bg-indigo-50/50', activeClass: 'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-500/25' },
                     { key: 'cancelled' as const, label: 'تعطیل', count: totalCanc, dot: 'bg-amber-500', idleClass: 'bg-white text-amber-800 border-slate-200/90 hover:border-amber-300 hover:bg-amber-50/50', activeClass: 'bg-amber-500 text-white border-amber-500 shadow-sm shadow-amber-500/25' },
-                    { key: 'pending' as const, label: 'ثبت‌نشده', count: totalPend, dot: 'bg-orange-500', idleClass: 'bg-white text-orange-800 border-slate-200/90 hover:border-orange-300 hover:bg-orange-50/50', activeClass: 'bg-orange-600 text-white border-orange-600 shadow-sm shadow-orange-500/25' }
+                    { key: 'missing' as const, label: 'عدم ثبت', count: totalMiss, dot: 'bg-red-700', idleClass: 'bg-white text-red-800 border-slate-200/90 hover:border-red-300 hover:bg-red-50/50', activeClass: 'bg-red-700 text-white border-red-700 shadow-sm shadow-red-700/25' }
                   ].map(chip => {
                     const isActive = classStatusColorFilter === chip.key;
                     return (
@@ -3923,12 +4071,28 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                       transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
+                  {totalLive > 0 && (
+                    <motion.div
+                      className="h-full bg-cyan-500 origin-right"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${(totalLive / basePrograms.length) * 100}%` }}
+                      transition={{ duration: 0.5, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                    />
+                  )}
+                  {totalWait > 0 && (
+                    <motion.div
+                      className="h-full bg-slate-500 origin-right"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${(totalWait / basePrograms.length) * 100}%` }}
+                      transition={{ duration: 0.5, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                    />
+                  )}
                   {totalSub > 0 && (
                     <motion.div
-                      className="h-full bg-sky-600 origin-right"
+                      className="h-full bg-indigo-600 origin-right"
                       initial={{ width: 0 }}
                       animate={{ width: `${(totalSub / basePrograms.length) * 100}%` }}
-                      transition={{ duration: 0.5, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.5, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
                   {totalCanc > 0 && (
@@ -3936,15 +4100,15 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                       className="h-full bg-amber-500 origin-right"
                       initial={{ width: 0 }}
                       animate={{ width: `${(totalCanc / basePrograms.length) * 100}%` }}
-                      transition={{ duration: 0.5, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.5, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
-                  {totalPend > 0 && (
+                  {totalMiss > 0 && (
                     <motion.div
-                      className="h-full bg-orange-500 origin-right"
+                      className="h-full bg-red-700 origin-right"
                       initial={{ width: 0 }}
-                      animate={{ width: `${(totalPend / basePrograms.length) * 100}%` }}
-                      transition={{ duration: 0.5, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                      animate={{ width: `${(totalMiss / basePrograms.length) * 100}%` }}
+                      transition={{ duration: 0.5, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
                     />
                   )}
                 </div>
@@ -4176,8 +4340,8 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
               };
 
               const gridClasses = isCompactView
-                ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
-                : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5";
+                ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5"
+                : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4";
 
               const toEnglishDigits = (val: string) =>
                 val
@@ -4303,24 +4467,30 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                   <div className="space-y-4">
                     {groups.map((group) => {
                       let gRec = 0;
+                      let gLive = 0;
+                      let gWait = 0;
                       let gSub = 0;
                       let gCanc = 0;
-                      let gPend = 0;
+                      let gMiss = 0;
                       group.items.forEach(p => {
                         const st = getStatusCardData(p);
                         if (st.statusKey === 'recorded') gRec++;
+                        else if (st.statusKey === 'in_progress') gLive++;
+                        else if (st.statusKey === 'waiting') gWait++;
                         else if (st.statusKey === 'substitute') gSub++;
                         else if (st.statusKey === 'cancelled' || st.statusKey === 'holiday') gCanc++;
-                        else if (st.statusKey === 'pending') gPend++;
+                        else if (st.statusKey === 'missing') gMiss++;
                       });
                       const gDone = gRec + gSub + gCanc;
                       const gPct = group.items.length > 0 ? Math.round((gDone / group.items.length) * 100) : 0;
 
                       const summaryItems = [
                         gRec > 0 ? { key: 'rec', count: gRec, label: 'ثبت‌شده', cls: 'text-emerald-700' } : null,
-                        gSub > 0 ? { key: 'sub', count: gSub, label: 'جایگزین', cls: 'text-sky-700' } : null,
+                        gLive > 0 ? { key: 'live', count: gLive, label: 'در حال برگزاری', cls: 'text-cyan-700' } : null,
+                        gWait > 0 ? { key: 'wait', count: gWait, label: 'در حال انتظار', cls: 'text-slate-600' } : null,
+                        gSub > 0 ? { key: 'sub', count: gSub, label: 'جایگزین', cls: 'text-indigo-700' } : null,
                         gCanc > 0 ? { key: 'canc', count: gCanc, label: 'تعطیل', cls: 'text-amber-700' } : null,
-                        gPend > 0 ? { key: 'pend', count: gPend, label: 'ثبت‌نشده', cls: 'text-orange-700' } : null
+                        gMiss > 0 ? { key: 'miss', count: gMiss, label: 'عدم ثبت', cls: 'text-red-700' } : null
                       ].filter(Boolean) as Array<{ key: string; count: number; label: string; cls: string }>;
 
                       return (
@@ -4356,7 +4526,9 @@ export default function AttendanceAndStats({ initialStudentId, initialSubTab }: 
                                       ? "bg-emerald-500"
                                       : gPct >= 50
                                       ? "bg-blue-600"
-                                      : "bg-orange-500"
+                                      : gMiss > 0
+                                      ? "bg-red-700"
+                                      : "bg-cyan-600"
                                   )}
                                   initial={{ scaleX: 0 }}
                                   animate={{ scaleX: gPct / 100 }}

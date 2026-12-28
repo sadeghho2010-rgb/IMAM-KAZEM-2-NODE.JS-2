@@ -13,7 +13,14 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
-export type ClassStatusKey = 'recorded' | 'substitute' | 'cancelled' | 'holiday' | 'pending';
+export type ClassStatusKey =
+  | 'recorded'
+  | 'substitute'
+  | 'cancelled'
+  | 'holiday'
+  | 'in_progress'
+  | 'waiting'
+  | 'missing';
 
 export interface ClassStatusCardData {
   statusKey: ClassStatusKey;
@@ -27,6 +34,7 @@ export interface ClassStatusCardData {
   totalCount: number;
   substituteName: string;
   notes: string;
+  elapsedPct?: number;
 }
 
 interface ClassStatusCardProps {
@@ -61,13 +69,12 @@ interface StatusVisualTheme {
   titleHover: string;
   softRowBg: string;
   softRowText: string;
-  paidAccent: string;
 }
 
 const STATUS_THEMES: Record<ClassStatusKey, StatusVisualTheme> = {
   recorded: {
     bayGradient: 'bg-gradient-to-b from-[#065f46] via-[#047857] to-[#0f766e]',
-    bayCaption: 'حضور',
+    bayCaption: 'ثبت‌شده',
     statusText: 'text-emerald-700',
     diamondBg: 'bg-emerald-600',
     hoverBorder: 'hover:border-emerald-300',
@@ -75,21 +82,43 @@ const STATUS_THEMES: Record<ClassStatusKey, StatusVisualTheme> = {
     spotlightRgba: 'rgba(16, 185, 129, 0.085)',
     titleHover: 'group-hover:text-emerald-800',
     softRowBg: 'bg-emerald-50/75',
-    softRowText: 'text-emerald-900',
-    paidAccent: '#6ee7b7'
+    softRowText: 'text-emerald-900'
+  },
+  in_progress: {
+    bayGradient: 'bg-gradient-to-b from-[#0369a1] via-[#0891b2] to-[#06b6d4]',
+    bayCaption: 'در حال برگزاری',
+    statusText: 'text-cyan-700',
+    diamondBg: 'bg-cyan-600',
+    hoverBorder: 'hover:border-cyan-300',
+    hoverShadow: 'hover:shadow-[0_18px_38px_-16px_rgba(8,145,178,0.36),0_4px_12px_-4px_rgba(15,23,42,0.08)]',
+    spotlightRgba: 'rgba(6, 182, 212, 0.09)',
+    titleHover: 'group-hover:text-cyan-800',
+    softRowBg: 'bg-cyan-50/80',
+    softRowText: 'text-cyan-900'
+  },
+  waiting: {
+    bayGradient: 'bg-gradient-to-b from-[#334155] via-[#475569] to-[#3b526b]',
+    bayCaption: 'در حال انتظار',
+    statusText: 'text-slate-600',
+    diamondBg: 'bg-slate-500',
+    hoverBorder: 'hover:border-slate-300',
+    hoverShadow: 'hover:shadow-[0_18px_38px_-16px_rgba(71,85,105,0.3),0_4px_12px_-4px_rgba(15,23,42,0.08)]',
+    spotlightRgba: 'rgba(71, 85, 105, 0.07)',
+    titleHover: 'group-hover:text-indigo-800',
+    softRowBg: 'bg-slate-100/80',
+    softRowText: 'text-slate-700'
   },
   substitute: {
-    bayGradient: 'bg-gradient-to-b from-[#1e3a8a] via-[#1d4ed8] to-[#0284c7]',
+    bayGradient: 'bg-gradient-to-b from-[#3730a3] via-[#4338ca] to-[#4f46e5]',
     bayCaption: 'جایگزین',
-    statusText: 'text-sky-700',
-    diamondBg: 'bg-sky-600',
-    hoverBorder: 'hover:border-sky-300',
-    hoverShadow: 'hover:shadow-[0_18px_38px_-16px_rgba(2,132,199,0.34),0_4px_12px_-4px_rgba(15,23,42,0.08)]',
-    spotlightRgba: 'rgba(14, 165, 233, 0.09)',
-    titleHover: 'group-hover:text-sky-800',
-    softRowBg: 'bg-sky-50/80',
-    softRowText: 'text-sky-900',
-    paidAccent: '#7dd3fc'
+    statusText: 'text-indigo-700',
+    diamondBg: 'bg-indigo-600',
+    hoverBorder: 'hover:border-indigo-300',
+    hoverShadow: 'hover:shadow-[0_18px_38px_-16px_rgba(67,56,202,0.34),0_4px_12px_-4px_rgba(15,23,42,0.08)]',
+    spotlightRgba: 'rgba(79, 70, 229, 0.085)',
+    titleHover: 'group-hover:text-indigo-800',
+    softRowBg: 'bg-indigo-50/80',
+    softRowText: 'text-indigo-900'
   },
   cancelled: {
     bayGradient: 'bg-gradient-to-b from-[#78350f] via-[#b45309] to-[#d97706]',
@@ -101,8 +130,7 @@ const STATUS_THEMES: Record<ClassStatusKey, StatusVisualTheme> = {
     spotlightRgba: 'rgba(217, 119, 6, 0.085)',
     titleHover: 'group-hover:text-amber-800',
     softRowBg: 'bg-amber-50/80',
-    softRowText: 'text-amber-900',
-    paidAccent: '#6ee7b7'
+    softRowText: 'text-amber-900'
   },
   holiday: {
     bayGradient: 'bg-gradient-to-b from-[#78350f] via-[#b45309] to-[#d97706]',
@@ -114,30 +142,26 @@ const STATUS_THEMES: Record<ClassStatusKey, StatusVisualTheme> = {
     spotlightRgba: 'rgba(217, 119, 6, 0.085)',
     titleHover: 'group-hover:text-amber-800',
     softRowBg: 'bg-amber-50/80',
-    softRowText: 'text-amber-900',
-    paidAccent: '#6ee7b7'
+    softRowText: 'text-amber-900'
   },
-  pending: {
-    bayGradient: 'bg-gradient-to-b from-[#9a3412] via-[#c2410c] to-[#ea580c]',
-    bayCaption: 'منتظر',
-    statusText: 'text-orange-700',
-    diamondBg: 'bg-orange-600',
-    hoverBorder: 'hover:border-orange-300',
-    hoverShadow: 'hover:shadow-[0_18px_38px_-16px_rgba(194,65,12,0.34),0_4px_12px_-4px_rgba(15,23,42,0.08)]',
-    spotlightRgba: 'rgba(234, 88, 12, 0.08)',
-    titleHover: 'group-hover:text-orange-800',
-    softRowBg: 'bg-orange-50/75',
-    softRowText: 'text-orange-900',
-    paidAccent: '#fed7aa'
+  missing: {
+    bayGradient: 'bg-gradient-to-b from-[#7f1d1d] via-[#991b1b] to-[#b91c1c]',
+    bayCaption: 'عدم ثبت',
+    statusText: 'text-red-700',
+    diamondBg: 'bg-red-700',
+    hoverBorder: 'hover:border-red-300',
+    hoverShadow: 'hover:shadow-[0_18px_38px_-16px_rgba(153,27,27,0.34),0_4px_12px_-4px_rgba(15,23,42,0.08)]',
+    spotlightRgba: 'rgba(185, 28, 28, 0.075)',
+    titleHover: 'group-hover:text-red-800',
+    softRowBg: 'bg-red-50/75',
+    softRowText: 'text-red-900'
   }
 };
 
 const toFaDigits = (v: number | string) =>
   String(v).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 
-/**
- * Subtle geometric Persian diamond lattice etched inside the jewel-toned bay.
- */
+/** Subtle geometric Persian diamond lattice etched inside the jewel-toned bay. */
 const JewelBayTexture: React.FC = () => (
   <svg
     className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.12]"
@@ -155,9 +179,7 @@ const JewelBayTexture: React.FC = () => (
   </svg>
 );
 
-/**
- * Luminous white 24-tick watchmaker dial rendered inside the deep emerald bay.
- */
+/** Luminous white 24-tick watchmaker dial rendered inside the emerald recorded bay. */
 const LuminousDialGauge: React.FC<{ pct: number; size: number; delay: number }> = ({
   pct,
   size,
@@ -237,43 +259,101 @@ const LuminousDialGauge: React.FC<{ pct: number; size: number; delay: number }> 
   );
 };
 
-/**
- * Luminous white radar/clock emblem inside the deep copper-amber pending bay.
- */
-const LuminousRadarEmblem: React.FC<{ size: number; delay: number }> = ({ size, delay }) => (
+/** Luminous live pulse rings emblem inside the cyan in_progress bay. */
+const LuminousLiveEmblem: React.FC<{ size: number; delay: number }> = ({ size, delay }) => (
   <div
     className="relative flex items-center justify-center shrink-0"
     style={{ width: size, height: size }}
     aria-hidden="true"
   >
     <motion.span
-      className="absolute inset-0.5 rounded-full border border-white/55 motion-reduce:hidden"
-      initial={{ scale: 0.85, opacity: 0.6 }}
-      animate={{ scale: 1.32, opacity: 0 }}
-      transition={{ duration: 2.3, repeat: Infinity, ease: 'easeOut', delay }}
+      className="absolute inset-0.5 rounded-full border border-white/60 motion-reduce:hidden"
+      initial={{ scale: 0.75, opacity: 0.75 }}
+      animate={{ scale: 1.38, opacity: 0 }}
+      transition={{ duration: 1.9, repeat: Infinity, ease: 'easeOut', delay }}
+    />
+    <motion.span
+      className="absolute inset-1.5 rounded-full border border-cyan-100/50 motion-reduce:hidden"
+      initial={{ scale: 0.85, opacity: 0.65 }}
+      animate={{ scale: 1.3, opacity: 0 }}
+      transition={{ duration: 1.9, repeat: Infinity, ease: 'easeOut', delay: delay + 0.65 }}
     />
     <svg viewBox="0 0 56 56" className="h-full w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.2)]">
-      <circle cx="28" cy="28" r="22" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" />
-      <circle cx="28" cy="28" r="15.5" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1" strokeDasharray="3 3" />
+      <circle cx="28" cy="28" r="22" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.5)" strokeWidth="1.2" />
       <motion.path
-        d="M28 16.5V28L35.5 32.5"
+        d="M19.5 22.5a11.5 11.5 0 0 0 0 11M36.5 22.5a11.5 11.5 0 0 1 0 11"
         stroke="#ffffff"
-        strokeWidth="2.6"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        fill="none"
+        initial={{ pathLength: 0 }}
+        animate={{ pathLength: 1 }}
+        transition={{ duration: 0.5, delay: delay + 0.08 }}
+      />
+      <circle cx="28" cy="28" r="5" fill="#ffffff" />
+      <circle cx="28" cy="28" r="2.2" fill="#0891b2" />
+    </svg>
+  </div>
+);
+
+/** Calm precision clock emblem inside the steel-slate waiting bay. */
+const LuminousWaitingClockEmblem: React.FC<{ size: number; delay: number }> = ({ size, delay }) => (
+  <div
+    className="relative flex items-center justify-center shrink-0"
+    style={{ width: size, height: size }}
+    aria-hidden="true"
+  >
+    <svg viewBox="0 0 56 56" className="h-full w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.18)]">
+      <circle cx="28" cy="28" r="22" fill="rgba(255,255,255,0.1)" stroke="rgba(255,255,255,0.38)" strokeWidth="1.2" />
+      <circle cx="28" cy="28" r="15.5" fill="none" stroke="rgba(255,255,255,0.24)" strokeWidth="0.9" strokeDasharray="3 3" />
+      <motion.path
+        d="M28 17.5V28L34.5 32"
+        stroke="#ffffff"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
         fill="none"
         initial={{ pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.55, delay: delay + 0.08 }}
+        transition={{ duration: 0.55, delay: delay + 0.06 }}
       />
-      <circle cx="28" cy="28" r="2.4" fill="#ffffff" />
+      <circle cx="28" cy="28" r="2.2" fill="#e2e8f0" />
     </svg>
   </div>
 );
 
-/**
- * Luminous white interlocking orbital handover vector inside the sapphire substitute bay.
- */
+/** Authoritative alert emblem inside the deep brick-red missing bay. */
+const LuminousMissingEmblem: React.FC<{ size: number; delay: number }> = ({ size, delay }) => (
+  <div
+    className="relative flex items-center justify-center shrink-0"
+    style={{ width: size, height: size }}
+    aria-hidden="true"
+  >
+    <svg viewBox="0 0 56 56" className="h-full w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.22)]">
+      <circle cx="28" cy="28" r="22" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.48)" strokeWidth="1.3" />
+      <motion.path
+        d="M28 17.5V30.5"
+        stroke="#ffffff"
+        strokeWidth="3"
+        strokeLinecap="round"
+        initial={{ pathLength: 0 }}
+        animate={{ pathLength: 1 }}
+        transition={{ duration: 0.4, delay: delay + 0.05 }}
+      />
+      <motion.circle
+        cx="28"
+        cy="37"
+        r="2.1"
+        fill="#ffffff"
+        initial={{ scale: 0 }}
+        animate={{ scale: 1 }}
+        transition={{ duration: 0.25, delay: delay + 0.3 }}
+      />
+    </svg>
+  </div>
+);
+
+/** Luminous white interlocking orbital handover vector inside the indigo substitute bay. */
 const LuminousOrbitEmblem: React.FC<{ size: number; delay: number }> = ({ size, delay }) => (
   <div
     className="relative flex items-center justify-center shrink-0 transition-transform duration-500 ease-out group-hover:rotate-180"
@@ -306,7 +386,7 @@ const LuminousOrbitEmblem: React.FC<{ size: number; delay: number }> = ({ size, 
       <motion.path
         d="M38.5 30A11 11 0 0 1 20 36.5"
         fill="none"
-        stroke="#bae6fd"
+        stroke="#c7d2fe"
         strokeWidth="2.4"
         strokeLinecap="round"
         initial={{ pathLength: 0 }}
@@ -316,7 +396,7 @@ const LuminousOrbitEmblem: React.FC<{ size: number; delay: number }> = ({ size, 
       <motion.path
         d="M19.5 41.5L19.5 36L25 36"
         fill="none"
-        stroke="#bae6fd"
+        stroke="#c7d2fe"
         strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -329,9 +409,7 @@ const LuminousOrbitEmblem: React.FC<{ size: number; delay: number }> = ({ size, 
   </div>
 );
 
-/**
- * Luminous 8-point Persian Shamseh geometric seal inside the burnished bronze-amber bay.
- */
+/** Luminous 8-point Persian Shamseh geometric seal inside the burnished bronze-amber bay. */
 const LuminousShamsehSeal: React.FC<{ size: number; isPaid: boolean; delay: number }> = ({
   size,
   isPaid,
@@ -411,9 +489,9 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
   const presentPct = totalAtt > 0 ? (st.presentCount / totalAtt) * 100 : 0;
   const latePct = totalAtt > 0 ? (st.lateCount / totalAtt) * 100 : 0;
   const absentPct = totalAtt > 0 ? (st.absentCount / totalAtt) * 100 : 0;
+  const elapsedPct = Math.max(0, Math.min(100, Math.round(st.elapsedPct ?? 0)));
   const staggerDelay = Math.min(animIndex * 0.024, 0.24);
 
-  // Subtle GPU-composited pointer spotlight + gentle micro 3D tilt (zero React re-renders)
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const el = cardRef.current;
     if (!el) return;
@@ -439,26 +517,31 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
     if (st.statusKey === 'recorded') {
       return <LuminousDialGauge pct={presenceRate} size={size} delay={staggerDelay} />;
     }
+    if (st.statusKey === 'in_progress') {
+      return <LuminousLiveEmblem size={size} delay={staggerDelay} />;
+    }
+    if (st.statusKey === 'waiting') {
+      return <LuminousWaitingClockEmblem size={size} delay={staggerDelay} />;
+    }
     if (st.statusKey === 'substitute') {
       return <LuminousOrbitEmblem size={size} delay={staggerDelay} />;
     }
     if (st.statusKey === 'cancelled' || st.statusKey === 'holiday') {
       return <LuminousShamsehSeal size={size} isPaid={st.isPaid} delay={staggerDelay} />;
     }
-    return <LuminousRadarEmblem size={size} delay={staggerDelay} />;
+    return <LuminousMissingEmblem size={size} delay={staggerDelay} />;
   };
 
   const renderJewelVisualBay = (widthClass: string, emblemSize: number) => (
     <div
       className={cn(
-        'relative shrink-0 overflow-hidden flex flex-col items-center justify-center gap-2 px-1.5 py-3 text-white select-none',
+        'relative shrink-0 overflow-hidden flex flex-col items-center justify-center gap-1 px-1.5 py-2.5 text-white select-none',
         widthClass,
         theme.bayGradient
       )}
     >
       <JewelBayTexture />
 
-      {/* Top specular inner gloss + moving diagonal light sweep on hover */}
       <div
         className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/0 to-white/15"
         aria-hidden="true"
@@ -470,7 +553,7 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
 
       <div className="relative z-10 flex flex-col items-center justify-center gap-1.5">
         {renderBayEmblem(emblemSize)}
-        <span className="text-[10px] font-black tracking-tight text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)] text-center leading-tight">
+        <span className="text-[9.5px] font-black tracking-tight text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)] text-center leading-tight px-0.5">
           {st.statusKey === 'cancelled' || st.statusKey === 'holiday'
             ? st.isPaid
               ? 'با حق‌الزحمه'
@@ -483,7 +566,6 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
 
   // =========================================================================
   // COMPACT MODE (DEFAULT) — Two-Tone Sculptural Academic Pass
-  // Right: Crisp Porcelain Studio Zone | Left: Rich Jewel-Toned Metric Bay
   // =========================================================================
   if (isCompactView) {
     return (
@@ -523,9 +605,7 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
           theme.hoverShadow
         )}
       >
-        {/* Right: Crisp Porcelain Main Content Zone */}
         <div className="relative flex-1 min-w-0 flex flex-col justify-between">
-          {/* Pointer-tracking subtle porcelain sheen */}
           <div
             className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
             style={{
@@ -534,9 +614,9 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
             aria-hidden="true"
           />
 
-          <div className="relative z-10 p-3.5 pb-2.5 flex-1 flex flex-col justify-between gap-2.5">
-            {/* Top Row: Time · Room (unboxed) */}
-            <div className="flex items-center justify-between gap-1.5 text-[10.5px] leading-none">
+          <div className="relative z-10 p-3 pb-2 flex-1 flex flex-col justify-between gap-2">
+            {/* Top Row: Time · Room */}
+            <div className="flex items-center justify-between gap-1.5 text-[10px] leading-none">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
                   className={cn('h-1.5 w-1.5 rotate-45 rounded-[1px] shrink-0', theme.diamondBg)}
@@ -555,17 +635,17 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                   className="inline-flex items-center gap-0.5 text-slate-500 font-bold truncate"
                   title={`محل برگزاری: ${roomLabel}`}
                 >
-                  <Building2 size={10} className="shrink-0 text-slate-400" />
+                  <Building2 size={9.5} className="shrink-0 text-slate-400" />
                   <span className="truncate">{roomLabel}</span>
                 </span>
               )}
             </div>
 
             {/* Focal Title + Teacher & Copyable Phone */}
-            <div className="space-y-1 min-w-0">
+            <div className="space-y-0.5 min-w-0">
               <h4
                 className={cn(
-                  'text-[14.5px] font-black text-slate-900 transition-colors line-clamp-1 leading-snug',
+                  'text-[13.5px] font-black text-slate-900 transition-colors line-clamp-1 leading-snug',
                   theme.titleHover
                 )}
                 title={prog.title}
@@ -573,7 +653,7 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                 {prog.title}
               </h4>
               <p
-                className="text-[11.5px] font-semibold text-slate-600 truncate"
+                className="text-[11px] font-semibold text-slate-600 truncate"
                 title={`${teacherLabel}: ${teacherInfo.name}`}
               >
                 {teacherInfo.name}
@@ -583,7 +663,7 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                 onClick={onCopyTeacherPhone}
                 title={teacherInfo.phone ? `کلیک برای کپی شماره مدرس: ${teacherInfo.phone}` : 'شماره همراهی برای مدرس ثبت نشده است'}
                 className={cn(
-                  'inline-flex items-center gap-1 max-w-full text-[10.5px] font-mono tabular-nums font-semibold rounded py-0.5 px-1 -mr-1 transition-colors cursor-pointer',
+                  'inline-flex items-center gap-1 max-w-full text-[10px] font-mono tabular-nums font-semibold rounded py-0.5 px-1 -mr-1 transition-colors cursor-pointer',
                   isTeacherCopied
                     ? 'text-emerald-700 bg-emerald-50 font-vazir font-bold'
                     : teacherInfo.phone
@@ -622,13 +702,13 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
             </div>
 
             {/* Live Compact Telemetry Strip */}
-            <div className="min-h-[20px] flex flex-col justify-end">
+            <div className="min-h-[18px] flex flex-col justify-end">
               {st.statusKey === 'recorded' && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-[10.5px] font-mono tabular-nums font-bold leading-none">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums font-bold leading-none">
                     <span className="text-emerald-700">{toFaDigits(st.presentCount)}<span className="font-vazir font-medium text-slate-500"> ح</span></span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
-                    <span className={st.absentCount > 0 ? 'text-orange-700' : 'text-slate-400'}>{toFaDigits(st.absentCount)}<span className="font-vazir font-medium text-slate-500"> غ</span></span>
+                    <span className={st.absentCount > 0 ? 'text-red-700' : 'text-slate-400'}>{toFaDigits(st.absentCount)}<span className="font-vazir font-medium text-slate-500"> غ</span></span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
                     <span className={st.lateCount > 0 ? 'text-amber-700' : 'text-slate-400'}>{toFaDigits(st.lateCount)}<span className="font-vazir font-medium text-slate-500"> ت</span></span>
                   </div>
@@ -653,7 +733,7 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                     )}
                     {absentPct > 0 && (
                       <motion.div
-                        className="h-full bg-orange-500 origin-right"
+                        className="h-full bg-red-600 origin-right"
                         initial={{ scaleX: 0 }}
                         animate={{ scaleX: 1 }}
                         transition={{ duration: 0.55, delay: staggerDelay + 0.2, ease: [0.16, 1, 0.3, 1] }}
@@ -664,8 +744,32 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                 </div>
               )}
 
+              {st.statusKey === 'in_progress' && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] font-bold leading-none">
+                    <span className="text-cyan-800">در حال برگزاری</span>
+                    <span className="font-mono tabular-nums text-cyan-700">{toFaDigits(elapsedPct)}٪</span>
+                  </div>
+                  <div className="h-[3px] w-full rounded-full bg-cyan-100 overflow-hidden">
+                    <motion.div
+                      className="h-full bg-gradient-to-l from-cyan-500 to-sky-600 origin-right rounded-full"
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{ duration: 0.6, delay: staggerDelay + 0.08, ease: [0.16, 1, 0.3, 1] }}
+                      style={{ width: `${elapsedPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {st.statusKey === 'waiting' && (
+                <p className="text-[10.5px] font-semibold text-slate-500 truncate">
+                  {timeLabel ? 'در حال انتظار برای شروع کلاس' : 'ساعت برگزاری نامشخص'}
+                </p>
+              )}
+
               {st.statusKey === 'substitute' && (
-                <p className="text-[10.5px] font-bold text-sky-800 truncate" title={`جایگزین: ${st.substituteName}`}>
+                <p className="text-[10.5px] font-bold text-indigo-800 truncate" title={`جایگزین: ${st.substituteName}`}>
                   جایگزین: {st.substituteName}
                 </p>
               )}
@@ -676,24 +780,24 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                 </p>
               )}
 
-              {st.statusKey === 'pending' && (
-                <div className="flex items-center justify-between text-[10.5px] font-black text-orange-700 group-hover:text-indigo-700 transition-colors">
-                  <span>{kind === 'self_reporting' ? 'منتظر خوداظهاری' : 'ثبت حضور و غیاب'}</span>
-                  <ArrowUpLeft size={13} className="transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5" />
+              {st.statusKey === 'missing' && (
+                <div className="flex items-center justify-between text-[10.5px] font-black text-red-700 group-hover:text-red-800 transition-colors">
+                  <span>{kind === 'self_reporting' ? 'عدم ثبت خوداظهاری' : 'عدم ثبت · برای ثبت کلیک کنید'}</span>
+                  <ArrowUpLeft size={13} className="transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
                 </div>
               )}
             </div>
           </div>
 
           {/* Perforated Architectural Ticket Stub Footer */}
-          <div className="relative z-10 px-3.5 py-2 bg-slate-50/75 border-t border-dashed border-slate-200/90 flex items-center justify-between gap-1.5">
+          <div className="relative z-10 px-3 py-1.5 bg-slate-50/75 border-t border-dashed border-slate-200/90 flex items-center justify-between gap-1.5">
             {kind !== 'self_reporting' ? (
               <button
                 type="button"
                 onClick={onCopyRepPhone}
                 title={repInfo.phone ? `کلیک برای کپی شماره نماینده: ${repInfo.phone}` : 'شماره همراهی برای نماینده ثبت نشده است'}
                 className={cn(
-                  'min-w-0 inline-flex items-center gap-1 text-[10.5px] font-semibold transition-colors cursor-pointer rounded px-1 -mr-1 py-0.5',
+                  'min-w-0 inline-flex items-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer rounded px-1 -mr-1 py-0.5',
                   isRepCopied
                     ? 'text-emerald-700 bg-emerald-50 font-bold'
                     : repInfo.phone
@@ -711,7 +815,7 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                       transition={{ duration: 0.16 }}
                       className="inline-flex items-center gap-1"
                     >
-                      <Check size={10.5} className="shrink-0" />
+                      <Check size={10} className="shrink-0" />
                       <span className="truncate">کپی شد</span>
                     </motion.span>
                   ) : (
@@ -723,33 +827,32 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                       transition={{ duration: 0.16 }}
                       className="inline-flex items-center gap-1 min-w-0"
                     >
-                      <User size={10.5} className="shrink-0 text-slate-400" />
+                      <User size={10} className="shrink-0 text-slate-400" />
                       <span className="truncate">{repInfo.name}</span>
                       {repInfo.phone && (
-                        <Copy size={9.5} className="shrink-0 text-slate-300 group-hover:text-indigo-500 transition-colors" />
+                        <Copy size={9} className="shrink-0 text-slate-300 group-hover:text-indigo-500 transition-colors" />
                       )}
                     </motion.span>
                   )}
                 </AnimatePresence>
               </button>
             ) : (
-              <span className="text-[10.5px] font-bold text-emerald-700 truncate">خوداظهاری</span>
+              <span className="text-[10px] font-bold text-emerald-700 truncate">خوداظهاری</span>
             )}
 
             <button
               type="button"
               onClick={onOpenQuickStatus}
-              className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-900 hover:bg-white hover:shadow-xs transition-all flex items-center justify-center shrink-0 cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md text-slate-400 hover:text-slate-900 hover:bg-white hover:shadow-xs transition-all flex items-center justify-center shrink-0 cursor-pointer"
               title="تغییر سریع وضعیت"
               aria-label="تغییر سریع وضعیت"
             >
-              <SlidersHorizontal size={12.5} />
+              <SlidersHorizontal size={12} />
             </button>
           </div>
         </div>
 
-        {/* Left: Sculpted Jewel-Toned Visual Metric Bay */}
-        {renderJewelVisualBay('w-[80px]', 54)}
+        {renderJewelVisualBay('w-[80px]', 48)}
       </motion.div>
     );
   }
@@ -783,7 +886,6 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
         theme.hoverShadow
       )}
     >
-      {/* Right: Crisp Porcelain Main Content Zone */}
       <div className="relative flex-1 min-w-0 flex flex-col justify-between">
         <div
           className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
@@ -793,33 +895,33 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
           aria-hidden="true"
         />
 
-        <div className="relative z-10 p-5 pb-4 flex-1 flex flex-col justify-between gap-4">
+        <div className="relative z-10 p-[18px] pb-3.5 flex-1 flex flex-col justify-between gap-3.5">
           {/* Top Metadata Line */}
-          <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
+          <div className="flex items-center justify-between gap-2 text-[10.5px] leading-none">
             <div className="flex items-center gap-2 min-w-0 font-semibold text-slate-600">
               <span className={cn('h-2 w-2 rotate-45 rounded-[1px] shrink-0', theme.diamondBg)} aria-hidden="true" />
               <span className="inline-flex items-center gap-1 font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
-                <Clock size={11.5} className="text-slate-400 shrink-0" />
+                <Clock size={11} className="text-slate-400 shrink-0" />
                 <span>{timeLabel || 'ساعت نامشخص'}</span>
               </span>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <span className={cn('inline-flex items-center gap-1 truncate', roomLabel ? 'text-slate-700' : 'text-slate-400')}>
-                <Building2 size={11.5} className="text-slate-400 shrink-0" />
+                <Building2 size={11} className="text-slate-400 shrink-0" />
                 <span className="truncate">{roomLabel || 'بدون کلاس'}</span>
               </span>
             </div>
 
-            <span className={cn('text-[11px] font-black shrink-0 whitespace-nowrap', theme.statusText)}>
+            <span className={cn('text-[10.5px] font-black shrink-0 whitespace-nowrap', theme.statusText)}>
               {st.badgeText}
             </span>
           </div>
 
           {/* Hero Title + Grade Kicker */}
-          <div className="space-y-1 min-w-0">
-            <span className="text-[11px] font-bold text-slate-400 block">{gradeLabel}</span>
+          <div className="space-y-0.5 min-w-0">
+            <span className="text-[10.5px] font-bold text-slate-400 block">{gradeLabel}</span>
             <h4
               className={cn(
-                'text-[17.5px] font-black text-slate-900 leading-snug line-clamp-1 transition-colors',
+                'text-[16.5px] font-black text-slate-900 leading-snug line-clamp-1 transition-colors',
                 theme.titleHover
               )}
               title={prog.title}
@@ -829,10 +931,10 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
           </div>
 
           {/* Clean 2-Column Contact Directory */}
-          <div className={cn('pt-3 border-t border-slate-100 grid gap-3', kind !== 'self_reporting' ? 'grid-cols-2' : 'grid-cols-1')}>
+          <div className={cn('pt-2.5 border-t border-slate-100 grid gap-2.5', kind !== 'self_reporting' ? 'grid-cols-2' : 'grid-cols-1')}>
             <div className="min-w-0 space-y-0.5">
               <span className="text-[10px] font-bold text-slate-400 block">{teacherLabel}</span>
-              <span className="text-[12.5px] font-black text-slate-800 block truncate" title={teacherInfo.name}>
+              <span className="text-[12px] font-black text-slate-800 block truncate" title={teacherInfo.name}>
                 {teacherInfo.name}
               </span>
               <button
@@ -865,9 +967,9 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
             </div>
 
             {kind !== 'self_reporting' && (
-              <div className="min-w-0 space-y-0.5 pr-3 border-r border-slate-100">
+              <div className="min-w-0 space-y-0.5 pr-2.5 border-r border-slate-100">
                 <span className="text-[10px] font-bold text-slate-400 block">نماینده کلاس</span>
-                <span className="text-[12.5px] font-black text-slate-800 block truncate" title={repInfo.name}>
+                <span className="text-[12px] font-black text-slate-800 block truncate" title={repInfo.name}>
                   {repInfo.name}
                 </span>
                 <button
@@ -902,12 +1004,12 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
           </div>
 
           {/* Telemetry Zone */}
-          <div className="min-h-[26px] flex flex-col justify-end">
+          <div className="min-h-[24px] flex flex-col justify-end">
             {st.statusKey === 'recorded' && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-mono tabular-nums font-bold">
                   <span className="text-emerald-700">{toFaDigits(st.presentCount)}<span className="font-vazir font-medium text-slate-500"> حاضر</span></span>
-                  <span className={st.absentCount > 0 ? 'text-orange-700' : 'text-slate-400'}>{toFaDigits(st.absentCount)}<span className="font-vazir font-medium text-slate-500"> غایب</span></span>
+                  <span className={st.absentCount > 0 ? 'text-red-700' : 'text-slate-400'}>{toFaDigits(st.absentCount)}<span className="font-vazir font-medium text-slate-500"> غایب</span></span>
                   <span className={st.lateCount > 0 ? 'text-amber-700' : 'text-slate-400'}>{toFaDigits(st.lateCount)}<span className="font-vazir font-medium text-slate-500"> تاخیر</span></span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
@@ -931,7 +1033,7 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
                   )}
                   {absentPct > 0 && (
                     <motion.div
-                      className="h-full bg-orange-500 origin-right"
+                      className="h-full bg-red-600 origin-right"
                       initial={{ scaleX: 0 }}
                       animate={{ scaleX: 1 }}
                       transition={{ duration: 0.55, delay: staggerDelay + 0.2, ease: [0.16, 1, 0.3, 1] }}
@@ -942,51 +1044,76 @@ export const ClassStatusCard: React.FC<ClassStatusCardProps> = ({
               </div>
             )}
 
+            {st.statusKey === 'in_progress' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-cyan-800">جلسه در حال برگزاری است</span>
+                  <span className="font-mono tabular-nums text-cyan-700">{toFaDigits(elapsedPct)}٪ سپری‌شده</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-cyan-100 overflow-hidden">
+                  <motion.div
+                    className="h-full bg-gradient-to-l from-cyan-500 to-sky-600 origin-right rounded-full"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: 0.65, delay: staggerDelay + 0.08, ease: [0.16, 1, 0.3, 1] }}
+                    style={{ width: `${elapsedPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {st.statusKey === 'waiting' && (
+              <div className={cn('py-1.5 px-2.5 rounded-lg text-xs font-bold', theme.softRowBg, theme.softRowText)}>
+                {timeLabel ? 'در حال انتظار برای فرارسیدن ساعت شروع کلاس' : 'ساعت برگزاری برای این کلاس ثبت نشده است'}
+              </div>
+            )}
+
             {st.statusKey === 'substitute' && (
-              <div className={cn('py-2 px-3 rounded-lg text-xs font-bold truncate', theme.softRowBg, theme.softRowText)} title={st.notes || st.substituteName}>
+              <div className={cn('py-1.5 px-2.5 rounded-lg text-xs font-bold truncate', theme.softRowBg, theme.softRowText)} title={st.notes || st.substituteName}>
                 استاد جایگزین: {st.substituteName}
               </div>
             )}
 
             {(st.statusKey === 'cancelled' || st.statusKey === 'holiday') && (
-              <div className={cn('py-2 px-3 rounded-lg text-xs font-bold truncate', theme.softRowBg, theme.softRowText)} title={st.description}>
+              <div className={cn('py-1.5 px-2.5 rounded-lg text-xs font-bold truncate', theme.softRowBg, theme.softRowText)} title={st.description}>
                 {st.description}
               </div>
             )}
 
-            {st.statusKey === 'pending' && (
-              <div className={cn('py-2 px-3 rounded-lg text-xs font-bold', theme.softRowBg, theme.softRowText)}>
-                {kind === 'self_reporting' ? 'در انتظار ثبت خوداظهاری طلاب' : 'هنوز حضور و غیاب این جلسه ثبت نشده است'}
+            {st.statusKey === 'missing' && (
+              <div className={cn('py-1.5 px-2.5 rounded-lg text-xs font-bold', theme.softRowBg, theme.softRowText)}>
+                {kind === 'self_reporting'
+                  ? 'زمان جلسه پایان یافته و خوداظهاری طلاب ثبت نشده است'
+                  : 'زمان کلاس پایان یافته و حضور و غیاب ثبت نشده است'}
               </div>
             )}
           </div>
         </div>
 
         {/* Perforated Action Stub Footer */}
-        <div className="relative z-10 px-5 py-3 bg-slate-50/75 border-t border-dashed border-slate-200/90 flex items-center gap-2">
+        <div className="relative z-10 px-[18px] py-2.5 bg-slate-50/75 border-t border-dashed border-slate-200/90 flex items-center gap-2">
           <button
             type="button"
             onClick={onOpenRecord}
-            className="flex-1 py-2.5 px-4 rounded-xl text-xs font-black bg-[#101E3A] hover:bg-indigo-700 text-white shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+            className="flex-1 py-2 px-3.5 rounded-xl text-xs font-black bg-[#101E3A] hover:bg-indigo-700 text-white shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
           >
-            <CheckSquare size={13.5} className="shrink-0" />
+            <CheckSquare size={13} className="shrink-0" />
             <span>{kind === 'self_reporting' ? 'مشاهده و مدیریت' : 'ثبت و ویرایش جلسه'}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenQuickStatus}
-            className="py-2.5 px-3.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] shrink-0"
+            className="py-2 px-3 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] shrink-0"
             title="تغییر سریع وضعیت"
           >
-            <SlidersHorizontal size={13} className="shrink-0" />
+            <SlidersHorizontal size={12.5} className="shrink-0" />
             <span>وضعیت</span>
           </button>
         </div>
       </div>
 
-      {/* Left: Sculpted Jewel-Toned Visual Metric Bay */}
-      {renderJewelVisualBay('w-[100px]', 66)}
+      {renderJewelVisualBay('w-[96px]', 60)}
     </motion.div>
   );
 };
