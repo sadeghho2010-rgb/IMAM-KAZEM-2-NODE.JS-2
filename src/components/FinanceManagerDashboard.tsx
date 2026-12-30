@@ -256,28 +256,28 @@ export default function FinanceManagerDashboard({ onNavigateTab }: FinanceManage
       </AnimatePresence>
 
       {/* Main Header */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-[#0F1D36] rounded-2xl p-5 sm:p-6 border border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 text-white">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shadow-xs border border-emerald-100">
-            <DollarSign size={24} />
+          <div className="w-11 h-11 rounded-xl bg-white/10 text-emerald-300 flex items-center justify-center border border-white/15 shrink-0">
+            <DollarSign size={22} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-black text-slate-900">سامانه جامع مدیریت مالی، شهریه و کارکرد</h1>
-              <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-black rounded-lg">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base sm:text-lg font-black text-white">سامانه جامع مدیریت مالی، شهریه و کارکرد</h1>
+              <span className="text-[11px] font-semibold text-emerald-300">
                 پنل مسئول مالی
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-300 mt-1">
               محاسبه و تنظیم شهریه طلاب، حق‌الزحمه اساتید، حقوق کارمندان، نهار، وام، صندوق قرض‌الحسنه و هزینه‌های مجموعه
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto">
-          <div className="text-left">
+        <div className="flex items-center gap-2 self-start md:self-auto border-r border-white/15 pr-4">
+          <div className="text-right">
             <span className="text-[10px] text-slate-400 block">کاربر جاری</span>
-            <span className="text-xs font-bold text-slate-800">{currentUser?.fullName || currentUser?.name || 'مسئول بخش مالی'}</span>
+            <span className="text-xs font-bold text-white">{currentUser?.fullName || currentUser?.name || 'مسئول بخش مالی'}</span>
           </div>
         </div>
       </div>

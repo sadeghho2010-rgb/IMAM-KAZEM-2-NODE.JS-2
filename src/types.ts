@@ -191,10 +191,17 @@ export interface TuitionCalculationSettings {
   absencePenaltyUnexcusedPercent?: number;
   absencePenaltyExcusedAmount?: number; // کسر به ازای غیبت موجه (تومان)
 
+  // قانون مستقل تاخیر در بخش مالی (بدون اثر روی بخش حضور و غیاب آموزش)
+  financeLateRuleEnabled?: boolean; // فعال‌سازی قانون مستقل تاخیر در محاسبه شهریه
+  financeLateThresholdMinutes?: number; // تاخیر بالای این مقدار (دقیقه) در شهریه موثر شود (پیش‌فرض ۵ دقیقه)
+  financeLateRuleMode?: 'direct_absence' | 'ratio'; // هر تاخیر بالای آستانه = ۱ غیبت، یا هر N تاخیر = ۱ غیبت
+  financeLateToAbsenceRatio?: number; // در حالت نسبتی: هر چند تاخیر معادل ۱ غیبت غیرموجه؟
+
   // ارزیابی مشاوره‌ها
   counselingGradeABonus?: number; // پاداش هر نمره الف کلاس مشاوره (تومان) - مثلاً ۳۰,۰۰۰
   counselingGradeBBonus?: number; // پاداش هر نمره ب کلاس مشاوره (تومان)
   counselingGradeCBonus?: number; // پاداش هر نمره ج کلاس مشاوره (تومان)
+  counselingGradeDBonus?: number; // پاداش/جریمه هر نمره د کلاس مشاوره (تومان)
   counselingBonusPerWorkshop?: number;
 
   // نهار و شام
@@ -209,9 +216,14 @@ export interface TuitionCalculationSettings {
   deductFundContribution?: boolean; // آیا کمک مالی به صندوق اعمال شود یا خیر؟
   defaultFundContribution?: number;
 
-  // مطالبات و بدهی‌ها (کسورات نوع دوم)
+  // مطالبات و بدهی‌ها (کسورات نوع دوم) و حساب‌های مقصد استاندارد
   deductClaims?: boolean; // آیا مطالبات و بدهی‌های طلاب به صورت خودکار از شهریه کسر شود؟
   enabledClaimCategoryIds?: string[]; // شناسه‌های عناوینی از بانک بدهی‌ها که برای کسر در این دوره تیک خورده‌اند
+  welfareAccountId?: string; // حساب مسئول رفاهی / آشپزخانه (ناهار و شام)
+  researchAccountId?: string; // حساب مسئول پژوهش
+  educationAccountId?: string; // حساب مسئول آموزش
+  culturalAccountId?: string; // حساب امور فرهنگی
+  qardFundAccountId?: string; // حساب صندوق قرض‌الحسنه
 
   // اعمال تشویقی عمومی ماهانه برای همه طلاب (مبلغ ثابت یا درصدی)
   enableGeneralIncentive?: boolean; // فعال‌سازی تشویقی ماهانه برای همه طلاب
@@ -222,6 +234,68 @@ export interface TuitionCalculationSettings {
 
   updatedAt: string;
   updatedBy?: string;
+}
+
+export type FinanceTransferBucketKey =
+  | 'kitchen'
+  | 'qard_fund'
+  | 'research'
+  | 'education'
+  | 'cultural'
+  | 'other';
+
+export interface FinanceTransferBucketSummary {
+  bucketKey: FinanceTransferBucketKey;
+  title: string;
+  accountId?: string;
+  accountHolder?: string;
+  bankName?: string;
+  sheba?: string;
+  amount: number;
+}
+
+/**
+ * لایه ویرایش مستقل مسئول مالی برای هر طلبه در یک دوره مشخص.
+ * هیچ‌یک از این مقادیر در دیتای اصلی سایر بخش‌ها (آموزش، حضور و غیاب، مطالعه، مشاوره) ذخیره نمی‌شود.
+ */
+export interface FinanceStudentOverride {
+  // تعدیلات و پایه‌ها
+  manualAdjustmentAmount?: number;
+  manualAdjustmentReason?: string;
+  educationAdjustmentAmount?: number;
+  educationAdjustmentReason?: string;
+  overrideStudyBonus?: number;
+  overrideStudyPenalty?: number;
+  ignoreAbsencePenalty?: boolean;
+  overrideBaseTuition?: number;
+
+  // بازنویسی وضعیت فردی صرفاً برای محاسبه شهریه
+  overrideIsMarried?: boolean;
+  overrideChildrenCount?: number;
+  overrideIsRobed?: boolean;
+  overrideLivingStatus?: 'پدری' | 'خوابگاه' | 'اجاره ای' | 'شخصی' | 'سایر';
+
+  // بازنویسی آمار عملکردی صرفاً برای محاسبه شهریه
+  overrideStudyMinutes?: number;
+  overrideUnexcusedAbsences?: number;
+  overrideExcusedAbsences?: number;
+  overrideEffectiveLateAbsences?: number;
+  overrideCounselingA?: number;
+  overrideCounselingB?: number;
+  overrideCounselingC?: number;
+  overrideCounselingD?: number;
+
+  // بازنویسی رفاهی و مالی
+  overrideLunchCount?: number;
+  overrideDinnerCount?: number;
+  overrideLoanInstallment?: number;
+  overrideHasVoluntaryFund?: boolean;
+  overrideFundContribution?: number;
+  overrideDebtDeduction?: number;
+
+  overrideNotes?: string;
+  updatedAt?: string;
+  updatedByName?: string;
 }
 
 export interface StudentFinancialProfile {
@@ -244,6 +318,7 @@ export interface StudentFinancialProfile {
   activeLoanTotal?: number; // کل مبلغ وام فعال
   monthlyLoanInstallment?: number; // قسط ماهانه کسر از شهریه
   activeLoanInstallment?: number;
+  hasVoluntaryFundContribution?: boolean; // آیا طلبه به‌صورت داوطلبانه درخواست کسر ماهانه برای صندوق قرض‌الحسنه دارد؟
   fundContributionMonthly?: number; // مبلغ ماهانه کمک به صندوق
   fundContribution?: number; // سازگار با نگارش سریع
   studyHoursLogged?: number;
@@ -346,10 +421,22 @@ export interface TuitionCalculationBreakdown {
   type1DeductionsTotal?: number; // کسورات نوع ۱ (غیبت، مطالعه و...) که از شهریه کسر و تمام می‌شود
   grossEarnedTuition?: number; // شهریه ناخالص / استحقاقی ارسالی به بالادستی (پایه + افزایش‌ها - کسورات نوع ۱)
   type2DeductionsTotal?: number; // کسورات نوع ۲ (نهار، وام، صندوق، عتبات، مطالبات) که به حساب‌های مقصد واریز می‌شوند
-  kitchenTransferAmount?: number; // سهم واریز به حساب آشپزخانه (نهار و شام)
+  kitchenTransferAmount?: number; // سهم واریز به حساب آشپزخانه / مسئول رفاهی (نهار و شام)
   culturalTransferAmount?: number; // سهم واریز به امور فرهنگی (عتبات، اردوها و...)
-  qardFundTransferAmount?: number; // سهم واریز به صندوق قرض‌الحسنه (وام و پس‌انداز ماهانه)
+  researchTransferAmount?: number; // سهم واریز به حساب مسئول پژوهش
+  educationTransferAmount?: number; // سهم واریز به حساب مسئول آموزش
+  qardFundTransferAmount?: number; // سهم واریز به صندوق قرض‌الحسنه (وام و پس‌انداز داوطلبانه ماهانه)
   otherTransferAmount?: number; // سهم واریز به سایر حساب‌های مقصد
+  transferBuckets?: FinanceTransferBucketSummary[];
+  // متادیتای تکمیلی موتور جدید شهریه
+  studyPeriodTotals?: Array<{ periodId: string; title: string; minutes: number }>;
+  lateMinutesTotal?: number;
+  lateThresholdMinutesUsed?: number;
+  lateConvertedToAbsenceCount?: number;
+  voluntaryFundEnabled?: boolean;
+  totalDebtRemaining?: number;
+  debtRemainingAfterDeduction?: number;
+  hasFinanceOverride?: boolean;
   netPayableTuition?: number; // مبلغ خالص قابل پرداخت به طلبه (grossEarnedTuition - type2DeductionsTotal)
   netPayable?: number;
 }
@@ -389,14 +476,19 @@ export interface EducationFinancialReport {
 
 export interface TuitionPeriod {
   id: string;
-  title: string; // e.g. "شهریه مهر ماه ۱۴۰۳"
+  title: string; // e.g. "شهریه ۲۱ مهر تا ۲۰ آبان ۱۴۰۵"
   startDate: string; // Shamsi YYYY/MM/DD
   endDate: string; // Shamsi YYYY/MM/DD
   status: 'draft' | 'finalized' | 'paid';
   totalStudentsCalculated: number;
   totalPayoutAmount: number;
   calculations: TuitionCalculationBreakdown[];
+  // لایه مستقل مالی (بدون تغییر در کالکشن‌های سایر بخش‌ها)
+  financeOverrides?: Record<string, FinanceStudentOverride>;
+  appliedEducationReportIds?: string[];
+  transferSummaries?: FinanceTransferBucketSummary[];
   createdAt: string;
+  updatedAt?: string;
   createdByName?: string;
   finalizedAt?: string;
   finalizedByName?: string;

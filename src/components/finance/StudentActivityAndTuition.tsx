@@ -57,7 +57,19 @@ import {
   buildStudentCanonicalMatcher
 } from '../../lib/attendanceRules';
 import { motion, AnimatePresence } from 'motion/react';
-import ActivityInfoTabbedView from './tuition/ActivityInfoTabbedView';
+import {
+  aggregateAttendanceForTuition,
+  aggregateStudyForTuition,
+  aggregateCounselingForTuition,
+  aggregateMealsForTuition,
+  computeTuitionRow,
+  getDefaultTuitionCycle,
+  formatToman,
+  TuitionRowComputed
+} from '../../lib/tuitionEngine';
+import { TuitionRedesignWorkspace } from './tuition/TuitionRedesignWorkspace';
+import { StudentFinancialDossierDrawer } from './tuition/StudentFinancialDossierDrawer';
+import { TuitionSettingsModal } from './tuition/TuitionSettingsModal';
 import { 
   Student, 
   TuitionCalculationSettings, 
@@ -75,6 +87,9 @@ import {
   EducationFinancialReport,
   FinanceDestinationAccount,
   FinanceClaimCategory,
+  FinanceStudentOverride,
+  FinanceTransferBucketKey,
+  FinanceTransferBucketSummary,
   StudentClaimRecord,
   MealReservationPeriod,
   StudentMealReservation
@@ -114,11 +129,12 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
   const [gradeFilter, setGradeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   
-  // Window of analysis (Default to 1st of current month to today or month end)
+  // Default billing cycle: 21st of previous Persian month to 20th of current Persian month
   const today = getTodayShamsi();
-  const defaultStart = today.substring(0, 8) + '01';
-  const [startDate, setStartDate] = useState(defaultStart);
-  const [endDate, setEndDate] = useState(today);
+  const defaultCycle = useMemo(() => getDefaultTuitionCycle(0), []);
+  const defaultStart = defaultCycle.startDate;
+  const [startDate, setStartDate] = useState(defaultCycle.startDate);
+  const [endDate, setEndDate] = useState(defaultCycle.endDate);
 
   // Core Data States
   const [students, setStudents] = useState<Student[]>([]);
@@ -190,9 +206,14 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
     absencePenaltyUnexcusedAmount: 90000,
     absencePenaltyUnexcusedPercent: 4,
     absencePenaltyExcusedAmount: 25000,
+    financeLateRuleEnabled: true,
+    financeLateThresholdMinutes: 5,
+    financeLateRuleMode: 'direct_absence',
+    financeLateToAbsenceRatio: 3,
     counselingGradeABonus: 30000,
     counselingGradeBBonus: 15000,
     counselingGradeCBonus: 0,
+    counselingGradeDBonus: 0,
     dailyLunchCost: 45000,
     lunchCostPerDay: 45000,
     deductActiveLoans: true,
@@ -245,10 +266,19 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
   const [newDebtMonthly, setNewDebtMonthly] = useState('');
   const [newDebtCategory, setNewDebtCategory] = useState('سایر بدهی‌ها');
   
-  // New Period Form
-  const [newPeriodTitle, setNewPeriodTitle] = useState(`شهریه دوره ${today.substring(0, 7)}`);
-  const [newPeriodStartDate, setNewPeriodStartDate] = useState(defaultStart);
-  const [newPeriodEndDate, setNewPeriodEndDate] = useState(today);
+  // New Period Form (21st to 20th default cycle)
+  const [newPeriodTitle, setNewPeriodTitle] = useState(defaultCycle.title);
+  const [newPeriodStartDate, setNewPeriodStartDate] = useState(defaultCycle.startDate);
+  const [newPeriodEndDate, setNewPeriodEndDate] = useState(defaultCycle.endDate);
+
+  // Redesigned Finance-Only Override & Draft State (strictly isolated from other modules)
+  const [workspaceStep, setWorkspaceStep] = useState<'review' | 'calculate'>('review');
+  const [financeOverrides, setFinanceOverrides] = useState<Record<string, FinanceStudentOverride>>({});
+  const [appliedEducationReportIds, setAppliedEducationReportIds] = useState<string[]>([]);
+  const [activeDraftPeriodId, setActiveDraftPeriodId] = useState<string | null>(null);
+  const [draftSavedAt, setDraftSavedAt] = useState<string | undefined>(undefined);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [dossierStudentId, setDossierStudentId] = useState<string | null>(null);
 
   // Temporary edit profile states
   const [profIsMarried, setProfIsMarried] = useState(false);
@@ -690,19 +720,12 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       updatedAt: new Date().toISOString()
     };
 
-    await localDb.setDoc('student_financial_profiles', updatedProfile);
-
-    // Also update student basic bank info if changed
-    const updatedStudent: Student = {
-      ...editingProfileStudent,
-      maritalStatus: profIsMarried ? 'متاهل' : 'مجرد',
-      childrenCount: profChildren,
-      tammomStatus: profIsRobed ? 'معمم' : 'غیر معمم',
-      livingStatus: profLivingStatus,
-      bankAccount1: profBankAccount,
-      bankSheba1: profBankSheba
-    };
-    await localDb.setDoc('students', updatedStudent);
+    // STRICT READ-ONLY ISOLATION: never write back to 'students' collection!
+    await localDb.setDoc('student_financial_profiles', {
+      ...updatedProfile,
+      ...(profBankAccount ? { bankAccount: profBankAccount } : {}),
+      ...(profBankSheba ? { bankSheba: profBankSheba } : {})
+    });
 
     setProfiles(prev => {
       const idx = prev.findIndex(p => p.studentId === sid);
@@ -714,8 +737,21 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       return [...prev, updatedProfile];
     });
 
-    setStudents(prev => prev.map(s => s.id === sid ? updatedStudent : s));
-    showToast(`اطلاعات پرونده و وضعیت زندگی ${editingProfileStudent.name} ذخیره گردید.`);
+    // Sync into current Finance override snapshot without touching Education data
+    setFinanceOverrides(prev => ({
+      ...prev,
+      [sid]: {
+        ...(prev[sid] || {}),
+        isMarried: profIsMarried,
+        childrenCount: profChildren,
+        isRobed: profIsRobed,
+        livingStatus: profLivingStatus,
+        lunchCount: profLunchDays,
+        fundContribution: profFundContribution,
+        loanInstallment: profLoanInstallment
+      }
+    }));
+    showToast(`اطلاعات مالی و محاسباتی ${editingProfileStudent.name} فقط در بخش مالی ذخیره گردید.`);
     setEditingProfileStudent(null);
   };
 
@@ -738,295 +774,77 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
   // Data Aggregation in Selected Window [startDate, endDate]
   // -------------------------------------------------------------
 
-  // 1. Attendance Aggregation (Deduplicated, Holiday-aware, Multi-key Matched, & Aligned with Education Attendance Rules)
-  const attendanceAggregations = useMemo(() => {
-    const rules = resolveAttendanceRules(attendanceSettings);
-    const matchStudentId = buildStudentCanonicalMatcher(students);
-    const consolidatedLogs = consolidateAttendanceLogs(attendanceLogs);
-
-    const map: Record<string, {
-      present: number;
-      absentUnexcused: number;
-      directAbsentUnexcused: number;
-      lateConvertedAbsences: number;
-      absentExcused: number;
-      late: number;
-      lateMinutesTotal: number;
-      unspecified: number;
-      warningCount: number;
-      totalSessions: number;
-    }> = {};
-
-    students.forEach(s => {
-      map[s.id] = {
-        present: 0,
-        absentUnexcused: 0,
-        directAbsentUnexcused: 0,
-        lateConvertedAbsences: 0,
-        absentExcused: 0,
-        late: 0,
-        lateMinutesTotal: 0,
-        unspecified: 0,
-        warningCount: 0,
-        totalSessions: 0
-      };
-    });
-
-    const normStart = normalizeShamsiDateStr(startDate);
-    const normEnd = normalizeShamsiDateStr(endDate);
-
-    consolidatedLogs.forEach(log => {
-      if (log.isCancelled) return;
-      const logDateNorm = normalizeShamsiDateStr(log.date);
-      if (!logDateNorm) return;
-      const inRange = (!normStart || logDateNorm >= normStart) && (!normEnd || logDateNorm <= normEnd);
-      if (!inRange) return;
-      if (isDateOfficialHoliday(logDateNorm, log.grade, academicHolidays)) return;
-
-      if (Array.isArray(log.students)) {
-        log.students.forEach(st => {
-          const canonicalId = matchStudentId(st) || String(st.studentId || '').trim();
-          if (!canonicalId) return;
-          if (!map[canonicalId]) {
-            map[canonicalId] = {
-              present: 0,
-              absentUnexcused: 0,
-              directAbsentUnexcused: 0,
-              lateConvertedAbsences: 0,
-              absentExcused: 0,
-              late: 0,
-              lateMinutesTotal: 0,
-              unspecified: 0,
-              warningCount: 0,
-              totalSessions: 0
-            };
-          }
-
-          const classified = classifyAttendanceRecord(st, rules);
-          map[canonicalId].totalSessions++;
-          if (classified.effectiveStatus === 'present') {
-            map[canonicalId].present++;
-          } else if (classified.effectiveStatus === 'absent') {
-            map[canonicalId].directAbsentUnexcused++;
-          } else if (classified.effectiveStatus === 'excused') {
-            map[canonicalId].absentExcused++;
-          } else if (classified.effectiveStatus === 'late') {
-            map[canonicalId].late++;
-            map[canonicalId].lateMinutesTotal += classified.countedLateMinutes;
-          } else {
-            map[canonicalId].unspecified++;
-          }
-
-          if (st.hasEducationalWarning) {
-            map[canonicalId].warningCount++;
-          }
-        });
-      }
-    });
-
-    // Apply late-to-absence conversion ratio across the selected period range
-    Object.values(map).forEach(entry => {
-      entry.lateConvertedAbsences = computeLateConvertedAbsences(entry.late, rules);
-      entry.absentUnexcused = entry.directAbsentUnexcused + entry.lateConvertedAbsences;
-    });
-
-    return map;
-  }, [students, attendanceLogs, attendanceSettings, academicHolidays, startDate, endDate]);
-
-  // 2. Study Hours Aggregation (Scoped strictly to selected date range and actual records)
-  const studyAggregations = useMemo(() => {
-    const studentStudyMinutes: Record<string, number> = {};
-    const studentWarningStatus: Record<string, boolean> = {};
-
-    students.forEach(s => {
-      studentStudyMinutes[s.id] = 0;
-      studentWarningStatus[s.id] = false;
-    });
-
-    const normStart = normalizeShamsiDateStr(startDate);
-    const normEnd = normalizeShamsiDateStr(endDate);
-
-    // Determine mandatory hours from overlapping study periods or default 40 hours
-    const relevantPeriods = studyPeriods.filter(p => {
-      const pStart = normalizeShamsiDateStr(p.startDate);
-      const pEnd = normalizeShamsiDateStr(p.endDate);
-      return (!normEnd || pStart <= normEnd) && (!normStart || pEnd >= normStart);
-    });
-
-    let mandatoryHours = 40;
-    if (relevantPeriods.length > 0) {
-      mandatoryHours = relevantPeriods.reduce((acc, curr) => acc + (curr.mandatoryHours || 40), 0) / relevantPeriods.length;
-    }
-    const mandatoryMinutes = Math.round(mandatoryHours * 60);
-
-    // Track students with daily entries recorded in this range
-    const studentWithDailyEntries = new Set<string>();
-
-    studyDailyEntries.forEach(entry => {
-      const entryDateNorm = normalizeShamsiDateStr(entry.entryDate);
-      const inRange = (!normStart || entryDateNorm >= normStart) && (!normEnd || entryDateNorm <= normEnd);
-      if (inRange && studentStudyMinutes[entry.studentId] !== undefined) {
-        studentWithDailyEntries.add(entry.studentId);
-        const mins = Number(entry.totalMinutes || 0) || Math.round(((entry.studyHours || 0) + (entry.discussionHours || 0)) * 60);
-        studentStudyMinutes[entry.studentId] += mins;
-      }
-    });
-
-    // Check periodic_study_logs for students without daily entries, strictly within overlapping periods
-    studyLogs.forEach(log => {
-      if (studentWithDailyEntries.has(log.studentId)) {
-        if ((log.warningsCount || 0) > 0) {
-          studentWarningStatus[log.studentId] = true;
-        }
-        return;
-      }
-      const p = studyPeriods.find(sp => sp.id === log.periodId);
-      if (p) {
-        const pStart = normalizeShamsiDateStr(p.startDate);
-        const pEnd = normalizeShamsiDateStr(p.endDate);
-        const isPeriodInRange = (!normEnd || pStart <= normEnd) && (!normStart || pEnd >= normStart);
-        if (isPeriodInRange && studentStudyMinutes[log.studentId] !== undefined) {
-          const totalLogMinutes = Math.round(((log.studyHours || 0) + (log.discussionHours || 0) || (log.hours || 0)) * 60);
-          studentStudyMinutes[log.studentId] += totalLogMinutes;
-          if ((log.warningsCount || 0) > 0) {
-            studentWarningStatus[log.studentId] = true;
-          }
-        }
-      }
-    });
-
-    // NOTE: NEVER inject artificial fallback hours (no fake 42 * 60 or static profile values).
-    // If student studied 0 minutes in this date range, the value remains 0!
-
-    // Calculate school average minutes
-    const values = Object.values(studentStudyMinutes);
-    const avgMinutes = values.length > 0 ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : mandatoryMinutes;
-
-    return {
-      minutesMap: studentStudyMinutes,
-      warningMap: studentWarningStatus,
-      mandatoryMinutes,
-      avgMinutes
-    };
-  }, [students, studyLogs, studyDailyEntries, studyPeriods, startDate, endDate]);
-
-  // 3. Counseling Session Grades Aggregation (الف، ب، ج، د، غیبت)
-  const counselingAggregations = useMemo(() => {
-    const map: Record<string, { countA: number; countB: number; countC: number; countD: number; countAbsence: number; total: number }> = {};
-
-    const normalizePersian = (val?: string) =>
-      String(val || '').replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\s+/g, ' ').trim();
-
-    const byId = new Map<string, string>();
-    const byCode = new Map<string, string>();
-    const byNational = new Map<string, string>();
-    const byName = new Map<string, string>();
-
-    students.forEach(s => {
-      map[s.id] = { countA: 0, countB: 0, countC: 0, countD: 0, countAbsence: 0, total: 0 };
-      byId.set(String(s.id).trim(), s.id);
-      if (s.studentCode) byCode.set(String(s.studentCode).trim().toLowerCase(), s.id);
-      if (s.nationalId) byNational.set(String(s.nationalId).trim(), s.id);
-      if (s.name) byName.set(normalizePersian(s.name), s.id);
-    });
-
-    const resolveStudentId = (cg: CounselingSessionGrade): string => {
-      const rawId = String(cg.studentId || (cg as any).student_id || '').trim();
-      if (rawId && byId.has(rawId)) return byId.get(rawId)!;
-      if (rawId && byCode.has(rawId.toLowerCase())) return byCode.get(rawId.toLowerCase())!;
-      if (rawId && byNational.has(rawId)) return byNational.get(rawId)!;
-      const rawCode = String((cg as any).studentCode || '').trim().toLowerCase();
-      if (rawCode && byCode.has(rawCode)) return byCode.get(rawCode)!;
-      const rawNat = String((cg as any).nationalId || '').trim();
-      if (rawNat && byNational.has(rawNat)) return byNational.get(rawNat)!;
-      const normName = normalizePersian(cg.studentName);
-      if (normName && byName.has(normName)) return byName.get(normName)!;
-      return rawId || normName;
-    };
-
-    const normStart = normalizeShamsiDateStr(startDate);
-    const normEnd = normalizeShamsiDateStr(endDate);
-
-    // Deduplicate per (student, course, sessionDate) keeping latest version/timestamp
-    const dedupMap = new Map<string, { resolvedId: string; grade: CounselingSessionGrade }>();
-    counselingGrades.forEach(cg => {
-      const rawDate = cg.sessionDate || (cg as any).date || (cg as any).session_date;
-      const gDateNorm = normalizeCounselingGradeDate(rawDate);
-      if (!gDateNorm) return;
-      const inRange = (!normStart || gDateNorm >= normStart) && (!normEnd || gDateNorm <= normEnd);
-      if (!inRange) return;
-
-      const resolvedId = resolveStudentId(cg);
-      if (!resolvedId) return;
-
-      const dedupKey = `${resolvedId}::${normalizePersian(cg.courseTitle || '')}::${gDateNorm}`;
-      const existing = dedupMap.get(dedupKey);
-      if (!existing) {
-        dedupMap.set(dedupKey, { resolvedId, grade: cg });
-      } else {
-        const curVer = Number((cg as any).version || 0);
-        const oldVer = Number((existing.grade as any).version || 0);
-        const curTime = new Date(cg.updatedAt || cg.createdAt || 0).getTime();
-        const oldTime = new Date(existing.grade.updatedAt || existing.grade.createdAt || 0).getTime();
-        if (curVer > oldVer || (curVer === oldVer && curTime >= oldTime)) {
-          dedupMap.set(dedupKey, { resolvedId, grade: cg });
-        }
-      }
-    });
-
-    dedupMap.forEach(({ resolvedId, grade: cg }) => {
-      if (!map[resolvedId]) {
-        map[resolvedId] = { countA: 0, countB: 0, countC: 0, countD: 0, countAbsence: 0, total: 0 };
-      }
-      map[resolvedId].total += 2; // participation + research
-
-      // Factor 1: Participation score (or legacy score)
-      const pScore = normalizePersian(String(cg.participationScore || (cg as any).score || ''));
-      if (pScore === 'الف') map[resolvedId].countA++;
-      else if (pScore === 'ب') map[resolvedId].countB++;
-      else if (pScore === 'ج') map[resolvedId].countC++;
-      else if (pScore === 'د') map[resolvedId].countD++;
-      else if (pScore === 'غیبت') map[resolvedId].countAbsence++;
-
-      // Factor 2: Research score
-      const rScore = normalizePersian(String(cg.researchScore || ''));
-      if (rScore === 'الف') map[resolvedId].countA++;
-      else if (rScore === 'ب') map[resolvedId].countB++;
-      else if (rScore === 'ج') map[resolvedId].countC++;
-      else if (rScore === 'د') map[resolvedId].countD++;
-      else if (rScore === 'غیبت' || rScore === 'عدم انجام تکلیف') map[resolvedId].countAbsence++;
-    });
-
-    return map;
-  }, [students, counselingGrades, startDate, endDate, normalizeCounselingGradeDate]);
-
-  // 4. Loans & Fund Aggregation
-  const financialInstallmentsMap = useMemo(() => {
-    const loanMap: Record<string, { totalActive: number; monthlyDeduction: number }> = {};
-    students.forEach(s => {
-      loanMap[s.id] = { totalActive: 0, monthlyDeduction: 0 };
-    });
-
-    loans.forEach(l => {
-      if (l.status === 'active' && loanMap[l.studentId]) {
-        loanMap[l.studentId].totalActive += Number(l.remainingAmount || l.amount || 0);
-        loanMap[l.studentId].monthlyDeduction += Number(l.monthlyInstallment || 0);
-      }
-    });
-
-    return loanMap;
-  }, [students, loans]);
-
   // -------------------------------------------------------------
-  // Filtered Students List
+  // Read-Only Aggregations via tuitionEngine.ts (Zero Fake Fallbacks)
   // -------------------------------------------------------------
-  const filteredStudents = useMemo(() => {
+  const attendanceAggregations = useMemo(
+    () => aggregateAttendanceForTuition(
+      students,
+      attendanceLogs,
+      attendanceSettings,
+      academicHolidays,
+      startDate,
+      endDate,
+      settings
+    ),
+    [students, attendanceLogs, attendanceSettings, academicHolidays, startDate, endDate, settings]
+  );
+
+  const studyAggregationResult = useMemo(
+    () => aggregateStudyForTuition(
+      students,
+      studyPeriods,
+      studyDailyEntries,
+      studyLogs,
+      startDate,
+      endDate
+    ),
+    [students, studyPeriods, studyDailyEntries, studyLogs, startDate, endDate]
+  );
+
+  const counselingAggregations = useMemo(
+    () => aggregateCounselingForTuition(
+      students,
+      counselingGrades,
+      startDate,
+      endDate
+    ),
+    [students, counselingGrades, startDate, endDate]
+  );
+
+  const mealAggregations = useMemo(
+    () => aggregateMealsForTuition(
+      students,
+      mealPeriods,
+      mealReservations,
+      lunchItems,
+      startDate,
+      endDate,
+      settings
+    ),
+    [students, mealPeriods, mealReservations, lunchItems, startDate, endDate, settings]
+  );
+
+  const uniqueGrades = useMemo(() => {
+    const gSet = new Set<string>();
+    students.forEach(s => {
+      if (s.grade) gSet.add(s.grade);
+    });
+    return Array.from(gSet).sort((a, b) => a.localeCompare(b, 'fa', { numeric: true }));
+  }, [students]);
+
+  const allStudentsOptions = useMemo(() => {
+    return [...students]
+      .sort(compareStudentsByLastName)
+      .map(s => ({
+        id: s.id,
+        label: `${formatStudentDisplayName(s)} (${s.grade || 'بدون پایه'})`
+      }));
+  }, [students]);
+
+  // Review list (filtered by grade & search only, ignoring calc scope)
+  const reviewFilteredStudents = useMemo(() => {
     return [...students].filter(s => {
-      // Scope filtering for mechanized calculation
-      if (currentSubTab === 'mechanized_calc') {
-        if (calcScopeMode === 'grade' && s.grade !== selectedCalcGrade) return false;
-        if (calcScopeMode === 'individual' && selectedCalcStudentId && s.id !== selectedCalcStudentId) return false;
-      }
       if (gradeFilter !== 'all' && s.grade !== gradeFilter) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
@@ -1037,438 +855,320 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       }
       return true;
     }).sort(compareStudentsByLastName);
-  }, [students, gradeFilter, searchQuery, currentSubTab, calcScopeMode, selectedCalcGrade, selectedCalcStudentId]);
+  }, [students, gradeFilter, searchQuery]);
 
-  // -------------------------------------------------------------
-  // Tuition Calculation Engine for Filtered Students
-  // -------------------------------------------------------------
-  const calculatedTuitions: TuitionCalculationBreakdown[] = useMemo(() => {
-    return filteredStudents.map(student => {
+  // Calculation Scope list (respects all / grade / individual in Step 2)
+  const scopedStudents = useMemo(() => {
+    return reviewFilteredStudents.filter(s => {
+      if (workspaceStep === 'calculate') {
+        if (calcScopeMode === 'grade' && selectedCalcGrade && s.grade !== selectedCalcGrade) return false;
+        if (calcScopeMode === 'individual' && selectedCalcStudentId && s.id !== selectedCalcStudentId) return false;
+      }
+      return true;
+    });
+  }, [reviewFilteredStudents, workspaceStep, calcScopeMode, selectedCalcGrade, selectedCalcStudentId]);
+
+  // Compute full rows for all review students (also used by drawer & Step 1)
+  const allReviewRows: TuitionRowComputed[] = useMemo(() => {
+    return reviewFilteredStudents.map(student => {
       const prof = profiles.find(p => p.studentId === student.id);
-      const att = attendanceAggregations[student.id] || { present: 0, absentUnexcused: 0, absentExcused: 0, late: 0, unspecified: 0, warningCount: 0, totalSessions: 0 };
-      const studyMins = studyAggregations.minutesMap[student.id] || (42 * 60);
-      const studyWarn = studyAggregations.warningMap[student.id] || false;
-      const cGrades = counselingAggregations[student.id] || { countA: 2, countB: 1, countC: 0, countD: 0, countAbsence: 0, total: 3 };
-      const loansInfo = financialInstallmentsMap[student.id] || { totalActive: 0, monthlyDeduction: 0 };
-
-      // Life Status
-      const isMarried = student.maritalStatus === 'متاهل' || !!prof?.isMarried;
-      const childrenCount = student.childrenCount || prof?.childrenCount || 0;
-      const isRobed = student.tammomStatus === 'معمم' || !!prof?.isRobed || !!prof?.isTammam;
-      const livingStatus = student.livingStatus || prof?.livingStatus || 'پدری';
-
-      // Check for Manual Overrides for this student
-      const ov = studentOverrides[student.id];
-
-      // 1. Base Tuition
-      let baseAmount = 0;
-      if (ov?.overrideBaseTuition !== undefined) {
-        baseAmount = ov.overrideBaseTuition;
-      } else if (settings.isBaseTuitionEqualForMarried) {
-        baseAmount = settings.singleBaseTuition || settings.baseSingleTuition || 2000000;
-      } else {
-        baseAmount = isMarried
-          ? (settings.marriedBaseTuition || settings.baseMarriedTuition || 3200000)
-          : (settings.singleBaseTuition || settings.baseSingleTuition || 2000000);
-      }
-
-      // 2. Marital Bonus
-      let maritalBonus = 0;
-      if (isMarried && settings.hasMarriageBonus) {
-        if (settings.marriageBonusType === 'percentage') {
-          maritalBonus = Math.round(baseAmount * ((settings.marriageBonusPercent || 25) / 100));
-        } else if (settings.marriageBonusAmount) {
-          maritalBonus = settings.marriageBonusAmount;
-        } else {
-          maritalBonus = Math.max(0, (settings.baseMarriedTuition || 0) - (settings.baseSingleTuition || 0));
-        }
-      }
-
-      // 3. Child Allowance
-      const childAllowanceTotal = (settings.hasChildAllowance && childrenCount > 0)
-        ? childrenCount * (settings.childAllowancePerChild || settings.childAllowance || 350000)
-        : 0;
-
-      // 4. Robed Bonus
-      const turbanAllowance = (settings.hasTurbanAllowance && isRobed)
-        ? (settings.turbanAllowance || settings.clericalHabitBonus || 500000)
-        : 0;
-
-      // 5. Housing Allowance
-      let housingAllowance = 0;
-      if (settings.hasHousingAllowance) {
-        if (livingStatus === 'اجاره ای') {
-          housingAllowance = settings.housingAllowanceRented || settings.housingSubsidy || 600000;
-        } else if (livingStatus === 'خوابگاه') {
-          housingAllowance = settings.housingAllowanceDorm || 250000;
-        }
-      }
-
-      // 6. Study Bonus & Penalty
-      const mandatoryMins = studyAggregations.mandatoryMinutes;
-      const avgMins = studyAggregations.avgMinutes;
-      const studyDiff = studyMins - mandatoryMins;
-      const isAboveStudyRequired = studyDiff > 0;
-      const isAboveStudyAverage = studyMins >= avgMins;
-
-      // مبنای پاداش: موظفی یا میانگین
-      const bonusBaseMins = settings.studyBonusBase === 'average' ? avgMins : mandatoryMins;
-      const bonusDiffMins = Math.max(0, studyMins - bonusBaseMins);
-
-      let studyBonusAmount = 0;
-      if (ov?.overrideStudyBonus !== undefined) {
-        studyBonusAmount = ov.overrideStudyBonus;
-      } else if (settings.studyBonusEnabled && bonusDiffMins > 0) {
-        if (settings.studyBonusTiered && settings.studyBonusTiers && settings.studyBonusTiers.length > 0) {
-          // محاسبه پله‌ای تجمعی پاداش مطالعه
-          let cumulativeBonus = 0;
-          const sortedTiers = [...settings.studyBonusTiers].sort((a, b) => a.minMinutes - b.minMinutes);
-          for (const tier of sortedTiers) {
-            if (bonusDiffMins >= tier.minMinutes) {
-              cumulativeBonus += Number(tier.amount || 0);
-            }
-          }
-          studyBonusAmount = cumulativeBonus;
-        } else {
-          const threshold = settings.studyBonusThresholdMinutes || 0;
-          const aboveThresholdMinutes = Math.max(0, bonusDiffMins - threshold);
-          if (aboveThresholdMinutes > 0) {
-            if (settings.studyBonusCalculationType === 'fixed') {
-              studyBonusAmount = settings.studyBonusFixedAmount || 150000;
-            } else {
-              const hours = aboveThresholdMinutes / 60;
-              const rate = settings.studyBonusRatePerHour || settings.studyBonusPerHour || 30000;
-              studyBonusAmount = Math.round(hours * rate);
-            }
-          }
-        }
-      }
-
-      // مبنای جریمه: موظفی یا میانگین
-      const penaltyBaseMins = settings.studyPenaltyBase === 'average' ? avgMins : mandatoryMins;
-      const deficitMinutes = Math.max(0, penaltyBaseMins - studyMins);
-
-      let studyPenaltyAmount = 0;
-      if (settings.studyPenaltyEnabled && deficitMinutes > 0) {
-        if (settings.studyPenaltyTiered && settings.studyPenaltyTiers && settings.studyPenaltyTiers.length > 0) {
-          // محاسبه پله‌ای تجمعی جریمه مطالعه
-          let cumulativePenalty = 0;
-          const sortedTiers = [...settings.studyPenaltyTiers].sort((a, b) => a.minMinutes - b.minMinutes);
-          for (const tier of sortedTiers) {
-            if (deficitMinutes >= tier.minMinutes) {
-              cumulativePenalty += Number(tier.amount || 0);
-            }
-          }
-          studyPenaltyAmount = cumulativePenalty;
-        } else {
-          if (settings.studyPenaltyCalculationType === 'fixed') {
-            studyPenaltyAmount = settings.studyPenaltyFixedAmount || 100000;
-          } else {
-            const hours = deficitMinutes / 60;
-            const rate = settings.studyPenaltyRatePerHour || settings.studyPenaltyPerHour || 25000;
-            studyPenaltyAmount = Math.round(hours * rate);
-          }
-        }
-      }
-
-      // 7. Attendance Penalties
-      let absencePenaltyAmount = 0;
-      if (settings.absenceDeductionEnabled && !ov?.ignoreAbsencePenalty) {
-        if (settings.absenceDeductionMode === 'both_different') {
-          const unexcusedCost = att.absentUnexcused * (settings.absencePenaltyUnexcusedAmount || settings.absencePenaltyPerSession || 90000);
-          const excusedCost = att.absentExcused * (settings.absencePenaltyExcusedAmount || 25000);
-          absencePenaltyAmount = unexcusedCost + excusedCost;
-        } else {
-          if (settings.absencePenaltyUnexcusedType === 'percentage') {
-            absencePenaltyAmount = Math.round(baseAmount * ((settings.absencePenaltyUnexcusedPercent || 4) / 100) * att.absentUnexcused);
-          } else {
-            absencePenaltyAmount = att.absentUnexcused * (settings.absencePenaltyUnexcusedAmount || settings.absencePenaltyPerSession || 90000);
-          }
-        }
-      }
-
-      // 8. Counseling Bonus
-      const gradeABonus = (cGrades.countA || 0) * (settings.counselingGradeABonus || 30000);
-      const gradeBBonus = (cGrades.countB || 0) * (settings.counselingGradeBBonus || 15000);
-      const gradeCBonus = (cGrades.countC || 0) * (settings.counselingGradeCBonus || 0);
-      const counselingBonusAmount = gradeABonus + gradeBBonus + gradeCBonus;
-
-      // 9. Manual Adjustments (افزایش / کاهش دستی و علت)
-      const manualAdjustmentAmount = ov?.manualAdjustmentAmount ?? (prof?.manualAdjustmentAmount || 0);
-      const manualAdjustmentReason = ov?.manualAdjustmentReason ?? (prof?.manualAdjustmentReason || '');
-
-      // ==============================================================
-      // TYPE 1 DEDUCTIONS (کسورات مستقیم از شهریه)
-      // غیبت‌ها و جریمه مطالعه که از استحقاقی کسر شده و تمام می‌شود
-      // ==============================================================
-      const type1DeductionsTotal = studyPenaltyAmount + absencePenaltyAmount + (manualAdjustmentAmount < 0 ? Math.abs(manualAdjustmentAmount) : 0);
-      const totalAdditions = maritalBonus + childAllowanceTotal + turbanAllowance + housingAllowance + studyBonusAmount + counselingBonusAmount + (manualAdjustmentAmount > 0 ? manualAdjustmentAmount : 0);
-      
-      // شهریه استحقاقی خالص (مبلغ فاکتور مصوب ارسالی به بالادستی)
-      const grossEarnedTuition = Math.max(0, baseAmount + maritalBonus + childAllowanceTotal + turbanAllowance + housingAllowance + studyBonusAmount + counselingBonusAmount - (studyPenaltyAmount + absencePenaltyAmount) + manualAdjustmentAmount);
-
-      // ==============================================================
-      // TYPE 2 DEDUCTIONS (کسورات انتقالی و واریز به حساب‌های مقصد)
-      // ==============================================================
-      
-      // 1. سهم آشپزخانه (نهار و شام) - مقید به بازه زمانی انتخابی
-      let kitchenTransferAmount = 0;
-      let studentLunchCount = 0;
-      let studentDinnerCount = 0;
-
-      const normStart = normalizeShamsiDateStr(startDate);
-      const normEnd = normalizeShamsiDateStr(endDate);
-
-      // Find meal periods that overlap [startDate, endDate]
-      const relevantMealPeriodIds = new Set(
-        mealPeriods.filter(mp => {
-          const mpStart = normalizeShamsiDateStr(mp.startDate);
-          const mpEnd = normalizeShamsiDateStr(mp.endDate);
-          return (!normEnd || mpStart <= normEnd) && (!normStart || mpEnd >= normStart);
-        }).map(mp => mp.id)
-      );
-
-      // Meal reservations for this student strictly in overlapping periods
-      const matchingReservations = mealReservations.filter(mr => 
-        mr.studentId === student.id && (relevantMealPeriodIds.size === 0 || relevantMealPeriodIds.has(mr.periodId))
-      );
-
-      if (matchingReservations.length > 0) {
-        matchingReservations.forEach(res => {
-          kitchenTransferAmount += (res.finalDeductionAmount || res.totalMealCost || 0);
-          studentLunchCount += (res.totalCalculatedLunches || 0);
-          studentDinnerCount += (res.totalCalculatedDinners || 0);
-        });
-      } else if (relevantMealPeriodIds.size === 0) {
-        // Fallback only if no meal reservation periods are defined at all in the system
-        const studentLunchItem = lunchItems.find(li => li.studentId === student.id);
-        if (studentLunchItem) {
-          const count = studentLunchItem.monthlyMealsCount || 0;
-          const price = studentLunchItem.mealPrice || settings.dailyLunchCost || 45000;
-          const discount = studentLunchItem.subsidyDiscount || 0;
-          kitchenTransferAmount = Math.max(0, (count * price) - discount);
-          studentLunchCount = count;
-        }
-      }
-
-      // 2. سهم وام فعال صندوق قرض‌الحسنه
-      const activeLoanMonthly = loansInfo.monthlyDeduction || prof?.activeLoanInstallment || 0;
-      const loanInstallmentDeduction = settings.deductActiveLoans ? activeLoanMonthly : 0;
-
-      // 3. سهم پس‌انداز و کمک ماهانه به صندوق
-      const fundContributionMonthly = prof?.fundContributionMonthly ?? prof?.fundContribution ?? settings.defaultFundContribution ?? 100000;
-      const fundContributionDeduction = settings.deductFundContribution ? fundContributionMonthly : 0;
-
-      // 4. مطالبات ثبت‌شده و تفکیک مقاصد واریز
-      const studentActiveClaims = claimsList.filter(c => 
-        c.studentId === student.id && 
-        c.status === 'active' && 
-        (c.remainingAmount ?? c.totalDebtAmount) > 0 &&
-        (!settings.enabledClaimCategoryIds || settings.enabledClaimCategoryIds.length === 0 || settings.enabledClaimCategoryIds.includes(c.claimCategoryId))
-      );
-
-      let culturalTransferAmount = 0;
-      let qardFundClaimsAmount = 0;
-      let otherTransferAmount = 0;
-
-      const claimsDeductions = studentActiveClaims.map(claim => {
-        const amount = Math.min(claim.monthlyDeductionAmount || 0, claim.remainingAmount ?? claim.totalDebtAmount);
-        const titleLower = (claim.claimTitle + ' ' + (claim.destinationAccountTitle || '')).toLowerCase();
-
-        if (titleLower.includes('فرهنگی') || titleLower.includes('عتبات') || titleLower.includes('اردو') || titleLower.includes('کربلا') || titleLower.includes('مشهد')) {
-          culturalTransferAmount += amount;
-        } else if (titleLower.includes('صندوق') || titleLower.includes('وام') || titleLower.includes('قرض')) {
-          qardFundClaimsAmount += amount;
-        } else {
-          otherTransferAmount += amount;
-        }
-
-        return {
-          claimId: claim.id,
-          title: claim.claimTitle,
-          amount,
-          destinationAccountId: claim.destinationAccountId,
-          destinationTitle: claim.destinationAccountTitle || 'حساب مقصد',
-          bankInfo: claim.destinationBankInfo
-        };
-      });
-
-      // Total Qard Fund = Loans + Contribution + Fund Claims
-      const qardFundTransferAmount = loanInstallmentDeduction + fundContributionDeduction + qardFundClaimsAmount;
-
-      // Total Type 2 Deductions
-      const type2DeductionsTotal = kitchenTransferAmount + culturalTransferAmount + qardFundTransferAmount + otherTransferAmount;
-      const totalDeductions = type1DeductionsTotal + type2DeductionsTotal;
-
-      // Net payable to student's bank account
-      const netPayableTuition = Math.max(0, grossEarnedTuition - type2DeductionsTotal);
-
-      return {
-        studentId: student.id,
-        studentName: student.name,
-        nationalId: student.nationalId,
-        instituteCode: student.instituteCode,
-        phoneNumber: student.phoneNumber,
-        grade: student.grade || '',
-        periodTitle: newPeriodTitle,
-        maritalStatus: isMarried ? 'متاهل' : 'مجرد',
-        childrenCount,
-        livingStatus,
-        isTammam: isRobed,
-        bankAccount: student.bankAccount1 || prof?.bankAccount,
-        bankSheba: student.bankSheba1 || prof?.bankSheba,
-        tuitionCode: student.tuitionCode,
-        baseTuition: baseAmount,
-        baseAmount,
-        maritalBonus,
-        childAllowanceTotal,
-        childAllowance: childAllowanceTotal,
-        turbanAllowance,
-        robedBonus: turbanAllowance,
-        housingAllowance,
-        studyMinutesTotal: studyMins,
-        studyRequiredMinutes: mandatoryMins,
-        studyDiffMinutes: studyDiff,
-        isAboveStudyRequired,
-        isAboveStudyAverage,
-        studyWarningIssued: studyWarn,
-        studyBonusAmount,
-        studyBonus: studyBonusAmount,
-        studyPenaltyAmount,
-        totalPresentSessions: att.present,
-        totalAbsentSessions: att.absentUnexcused + att.absentExcused,
-        unexcusedAbsenceCount: att.absentUnexcused,
-        excusedAbsenceCount: att.absentExcused,
-        totalLateSessions: att.late,
-        totalUnspecifiedSessions: att.unspecified,
-        totalEducationalWarnings: att.warningCount,
-        absencePenaltyAmount,
-        absenceDeduction: absencePenaltyAmount,
-        counselingGradeACount: cGrades.countA,
-        counselingGradeBCount: cGrades.countB,
-        counselingGradeCCount: cGrades.countC,
-        counselingGradeDCount: cGrades.countD,
-        counselingBonusAmount,
-        
-        // Type 1 Deductions
-        type1DeductionsTotal,
-        grossEarnedTuition,
-
-        // Type 2 Deductions & Destination Transfers
-        lunchDaysCount: studentLunchCount,
-        dinnerDaysCount: studentDinnerCount,
-        lunchDeductionAmount: kitchenTransferAmount,
-        lunchDeduction: kitchenTransferAmount,
-        kitchenTransferAmount,
-        culturalTransferAmount,
-        qardFundTransferAmount,
-        otherTransferAmount,
-        loanInstallmentDeduction,
-        loanDeduction: loanInstallmentDeduction,
-        fundContributionDeduction,
-        fundDeduction: fundContributionDeduction,
-        claimsDeductions,
-        claimsTotalDeduction: culturalTransferAmount + qardFundClaimsAmount + otherTransferAmount,
-        type2DeductionsTotal,
-
-        // Totals
-        totalAdditions,
-        totalEarnings: totalAdditions,
-        totalDeductions,
-        netPayableTuition,
-        netPayable: netPayableTuition
+      const ov = financeOverrides[student.id];
+      const att = attendanceAggregations[student.id] || {
+        present: 0,
+        directUnexcused: 0,
+        excused: 0,
+        rawLateCount: 0,
+        qualifyingLateCount: 0,
+        ignoredLateCount: 0,
+        lateMinutesTotal: 0,
+        lateConvertedAbsences: 0,
+        effectiveUnexcused: 0,
+        unspecified: 0,
+        warningCount: 0,
+        totalSessions: 0
       };
+      const study = studyAggregationResult.byStudent[student.id] || {
+        byPeriodMinutes: {},
+        totalMinutes: 0,
+        warningIssued: false
+      };
+      const counseling = counselingAggregations[student.id] || {
+        countA: 0,
+        countB: 0,
+        countC: 0,
+        countD: 0,
+        countAbsence: 0,
+        total: 0
+      };
+      const meals = mealAggregations[student.id] || {
+        lunchCount: 0,
+        dinnerCount: 0,
+        kitchenAmount: 0,
+        source: 'none' as const
+      };
+      return computeTuitionRow({
+        student,
+        profile: prof,
+        override: ov,
+        attendance: att,
+        study,
+        studyPeriods: studyAggregationResult.periods,
+        totalMandatoryStudyMinutes: studyAggregationResult.totalMandatoryMinutes,
+        avgStudyMinutes: studyAggregationResult.averageMinutes,
+        counseling,
+        meals,
+        loans,
+        claims: claimsList,
+        destinationAccounts,
+        settings,
+        periodTitle: newPeriodTitle
+      });
     });
   }, [
-    filteredStudents, 
-    profiles, 
-    attendanceAggregations, 
-    studyAggregations, 
-    counselingAggregations, 
-    financialInstallmentsMap, 
-    settings, 
-    newPeriodTitle,
-    mealReservations,
-    mealPeriods,
-    lunchItems,
+    reviewFilteredStudents,
+    profiles,
+    financeOverrides,
+    attendanceAggregations,
+    studyAggregationResult,
+    counselingAggregations,
+    mealAggregations,
+    loans,
     claimsList,
-    studentOverrides,
-    startDate,
-    endDate
+    destinationAccounts,
+    settings,
+    newPeriodTitle
+  ]);
+
+  const scopedRows: TuitionRowComputed[] = useMemo(() => {
+    const allowedIds = new Set(scopedStudents.map(s => s.id));
+    return allReviewRows.filter(r => allowedIds.has(r.student.id));
+  }, [allReviewRows, scopedStudents]);
+
+  // Keep calculatedTuitions derived from scopedRows so existing prints/exports/finalize work seamlessly
+  const calculatedTuitions: TuitionCalculationBreakdown[] = useMemo(
+    () => scopedRows.map(r => r.breakdown),
+    [scopedRows]
+  );
+
+  const activeDossierRow = useMemo(() => {
+    if (!dossierStudentId) return null;
+    const existing = allReviewRows.find(r => r.student.id === dossierStudentId);
+    if (existing) return existing;
+    const student = students.find(s => s.id === dossierStudentId);
+    if (!student) return null;
+    return computeTuitionRow({
+      student,
+      profile: profiles.find(p => p.studentId === student.id),
+      override: financeOverrides[student.id],
+      attendance: attendanceAggregations[student.id] || {
+        present: 0, directUnexcused: 0, excused: 0, rawLateCount: 0, qualifyingLateCount: 0,
+        ignoredLateCount: 0, lateMinutesTotal: 0, lateConvertedAbsences: 0, effectiveUnexcused: 0,
+        unspecified: 0, warningCount: 0, totalSessions: 0
+      },
+      study: studyAggregationResult.byStudent[student.id] || { byPeriodMinutes: {}, totalMinutes: 0, warningIssued: false },
+      studyPeriods: studyAggregationResult.periods,
+      totalMandatoryStudyMinutes: studyAggregationResult.totalMandatoryMinutes,
+      avgStudyMinutes: studyAggregationResult.averageMinutes,
+      counseling: counselingAggregations[student.id] || { countA: 0, countB: 0, countC: 0, countD: 0, countAbsence: 0, total: 0 },
+      meals: mealAggregations[student.id] || { lunchCount: 0, dinnerCount: 0, kitchenAmount: 0, source: 'none' },
+      loans,
+      claims: claimsList,
+      destinationAccounts,
+      settings,
+      periodTitle: newPeriodTitle
+    });
+  }, [
+    dossierStudentId, allReviewRows, students, profiles, financeOverrides,
+    attendanceAggregations, studyAggregationResult, counselingAggregations,
+    mealAggregations, loans, claimsList, destinationAccounts, settings, newPeriodTitle
   ]);
 
   // Aggregate Metrics for Current Calculation
-  const totalGrossTuitionSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.grossEarnedTuition || 0), 0);
+  const totalGrossTuitionSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.grossEarnedTuition || 0), 0), [calculatedTuitions]);
+  const totalKitchenTransferSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.kitchenTransferAmount || 0), 0), [calculatedTuitions]);
+  const totalQardFundTransferSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.qardFundTransferAmount || 0), 0), [calculatedTuitions]);
+  const totalResearchTransferSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.researchTransferAmount || 0), 0), [calculatedTuitions]);
+  const totalEducationTransferSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.educationTransferAmount || 0), 0), [calculatedTuitions]);
+  const totalCulturalTransferSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.culturalTransferAmount || 0), 0), [calculatedTuitions]);
+  const totalOtherTransferSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.otherTransferAmount || 0), 0), [calculatedTuitions]);
+  const totalNetPayoutSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.netPayableTuition || 0), 0), [calculatedTuitions]);
+  const totalType2DeductionsSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.type2DeductionsTotal || 0), 0), [calculatedTuitions]);
+  const totalType1DeductionsSum = useMemo(() => calculatedTuitions.reduce((acc, curr) => acc + (curr.type1DeductionsTotal || 0), 0), [calculatedTuitions]);
+
+  const isFinancialReconciled = totalGrossTuitionSum === (
+    totalNetPayoutSum +
+    totalKitchenTransferSum +
+    totalQardFundTransferSum +
+    totalResearchTransferSum +
+    totalEducationTransferSum +
+    totalCulturalTransferSum +
+    totalOtherTransferSum
+  );
+
+  // Separate drafts from finalized archived periods (strict backward compatibility)
+  const draftPeriods = useMemo(() => tuitionPeriods.filter(p => p.status === 'draft'), [tuitionPeriods]);
+  const archivedPeriods = useMemo(() => tuitionPeriods.filter(p => p.status !== 'draft'), [tuitionPeriods]);
+
+  const transferSummaries: FinanceTransferBucketSummary[] = useMemo(() => {
+    const map = new Map<FinanceTransferBucketKey, FinanceTransferBucketSummary>();
+    calculatedTuitions.forEach(c => {
+      (c.transferBuckets || []).forEach(b => {
+        const existing = map.get(b.bucketKey);
+        if (!existing) {
+          map.set(b.bucketKey, { ...b });
+        } else {
+          existing.amount += b.amount;
+        }
+      });
+    });
+    return Array.from(map.values()).filter(b => b.amount > 0);
   }, [calculatedTuitions]);
 
-  const totalKitchenTransferSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.kitchenTransferAmount || 0), 0);
-  }, [calculatedTuitions]);
+  // Finance-Only Override Helpers
+  const handleUpdateOverride = useCallback((studentId: string, patch: Partial<FinanceStudentOverride>) => {
+    setFinanceOverrides(prev => {
+      const next = { ...(prev[studentId] || {}), ...patch };
+      (Object.keys(next) as Array<keyof FinanceStudentOverride>).forEach(k => {
+        if (next[k] === undefined) delete next[k];
+      });
+      if (Object.keys(next).length === 0) {
+        const copy = { ...prev };
+        delete copy[studentId];
+        return copy;
+      }
+      return { ...prev, [studentId]: next };
+    });
+  }, []);
 
-  const totalCulturalTransferSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.culturalTransferAmount || 0), 0);
-  }, [calculatedTuitions]);
+  const handleResetStudentOverrides = useCallback((studentId: string) => {
+    setFinanceOverrides(prev => {
+      const copy = { ...prev };
+      delete copy[studentId];
+      return copy;
+    });
+    showToast('ویرایش‌های مالی این طلبه به مقادیر اصلی سامانه بازگردانده شد.');
+  }, []);
 
-  const totalQardFundTransferSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.qardFundTransferAmount || 0), 0);
-  }, [calculatedTuitions]);
+  const handleShiftCycle = useCallback((offsetMonths: number) => {
+    const cycle = getDefaultTuitionCycle(offsetMonths);
+    setStartDate(cycle.startDate);
+    setEndDate(cycle.endDate);
+    setNewPeriodStartDate(cycle.startDate);
+    setNewPeriodEndDate(cycle.endDate);
+    setNewPeriodTitle(cycle.title);
+  }, []);
 
-  const totalOtherTransferSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.otherTransferAmount || 0), 0);
-  }, [calculatedTuitions]);
+  const handleResetCurrentCycle = useCallback(() => {
+    handleShiftCycle(0);
+    showToast('بازه محاسبه به دوره پیش‌فرض ۲۱ تا ۲۰ تنظیم شد.');
+  }, [handleShiftCycle]);
 
-  const totalNetPayoutSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.netPayableTuition || 0), 0);
-  }, [calculatedTuitions]);
+  const handleSaveDraft = async () => {
+    if (!newPeriodTitle.trim()) {
+      showToast('لطفاً عنوان دوره را وارد نمایید.');
+      return;
+    }
+    setIsSavingDraft(true);
+    try {
+      const draftId = activeDraftPeriodId || `draft-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+      const draftDoc: TuitionPeriod = {
+        id: draftId,
+        title: newPeriodTitle,
+        startDate,
+        endDate,
+        status: 'draft',
+        totalStudentsCalculated: allReviewRows.length,
+        totalPayoutAmount: allReviewRows.reduce((a, r) => a + (r.breakdown.netPayableTuition || 0), 0),
+        calculations: allReviewRows.map(r => r.breakdown),
+        financeOverrides,
+        appliedEducationReportIds,
+        transferSummaries,
+        createdAt: tuitionPeriods.find(p => p.id === draftId)?.createdAt || nowIso,
+        createdByName: currentUser?.fullName || currentUser?.name || currentUser?.username,
+        updatedAt: nowIso
+      };
+      await localDb.setDoc('tuition_periods', draftDoc);
+      setActiveDraftPeriodId(draftId);
+      setDraftSavedAt(nowIso);
+      setTuitionPeriods(prev => {
+        const idx = prev.findIndex(p => p.id === draftId);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = draftDoc;
+          return copy;
+        }
+        return [draftDoc, ...prev];
+      });
+      showToast(`پیش‌نویس دوره «${newPeriodTitle}» با موفقیت ذخیره شد (بدون تغییر اطلاعات سایر بخش‌ها).`);
+    } catch (err: any) {
+      showToast(`خطا در ذخیره پیش‌نویس: ${err?.message || 'مشکل در ارتباط با سرور'}`);
+    } finally {
+      setIsSavingDraft(false);
+    }
+  };
 
-  const totalType2DeductionsSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.type2DeductionsTotal || 0), 0);
-  }, [calculatedTuitions]);
+  const handleResumeDraft = (period: TuitionPeriod) => {
+    setActiveDraftPeriodId(period.id);
+    setNewPeriodTitle(period.title);
+    setStartDate(period.startDate);
+    setEndDate(period.endDate);
+    setNewPeriodStartDate(period.startDate);
+    setNewPeriodEndDate(period.endDate);
+    setFinanceOverrides(period.financeOverrides || {});
+    setAppliedEducationReportIds(period.appliedEducationReportIds || []);
+    setDraftSavedAt(period.updatedAt || period.createdAt);
+    setWorkspaceStep('review');
+    setPageMode('active_period');
+    refreshCounselingGradesFromCloud(false);
+    refreshAttendanceFromCloud(false);
+    showToast(`پیش‌نویس «${period.title}» با موفقیت بازیابی شد.`);
+  };
 
-  const totalType1DeductionsSum = useMemo(() => {
-    return calculatedTuitions.reduce((acc, curr) => acc + (curr.type1DeductionsTotal || 0), 0);
-  }, [calculatedTuitions]);
-
-  const isFinancialReconciled = totalGrossTuitionSum === (totalNetPayoutSum + totalKitchenTransferSum + totalCulturalTransferSum + totalQardFundTransferSum + totalOtherTransferSum);
+  const handleDeleteDraft = async (periodId: string, title: string) => {
+    if (!window.confirm(`آیا از حذف پیش‌نویس «${title}» اطمینان دارید؟`)) return;
+    await localDb.deleteDoc('tuition_periods', periodId);
+    setTuitionPeriods(prev => prev.filter(p => p.id !== periodId));
+    if (activeDraftPeriodId === periodId) {
+      setActiveDraftPeriodId(null);
+      setDraftSavedAt(undefined);
+    }
+    showToast(`پیش‌نویس «${title}» حذف شد.`);
+  };
 
   // Pending Education Reports from Education Manager (sent or approved, not yet applied)
   const pendingEduReports = useMemo(() => {
     return (educationReports || []).filter(r => r.status === 'sent' || r.status === 'reviewed');
   }, [educationReports]);
 
-  // Apply Education Financial Report to Student Manual Overrides
-  const handleApplyEduReport = async (report: EducationFinancialReport) => {
-    const newOverrides: Record<string, Partial<TuitionCalculationBreakdown>> = { ...studentOverrides };
-    let appliedCount = 0;
-
-    report.items.forEach(item => {
-      if (item.type === 'none' || item.amount === 0) return;
-      const signedAmount = item.type === 'increase' ? Math.abs(item.amount) : -Math.abs(item.amount);
-      const existing = newOverrides[item.studentId] || {};
-      newOverrides[item.studentId] = {
-        ...existing,
-        manualAdjustmentAmount: signedAmount,
-        manualAdjustmentReason: item.reason || (item.type === 'increase' ? 'تشویقی آموزش' : 'جریمه آموزشی')
-      };
-      appliedCount++;
-    });
-
-    setStudentOverrides(newOverrides);
-
-    // Update report status in DB to 'applied'
-    try {
-      await localDb.updateDoc('education_financial_reports', report.id, {
-        status: 'applied',
-        appliedAt: new Date().toISOString(),
-        appliedByName: currentUser?.fullName || currentUser?.name || currentUser?.username || 'مسئول مالی'
-      });
-      setEducationReports(prev => prev.map(r => r.id === report.id ? { ...r, status: 'applied' } : r));
-      showToast(`تعداد ${appliedCount} مورد تعدیل مالی گزارش «${report.title}» با موفقیت در افزایش/کاهش دستی شهریه این دوره اعمال گردید.`);
-    } catch (err) {
-      console.error('Error applying report status:', err);
-      showToast(`تعدیلات با موفقیت در جدول اعمال شد.`);
+  // Apply Education Financial Report strictly inside Finance overrides (ZERO writes to education_financial_reports!)
+  const handleApplyEduReport = (report: EducationFinancialReport) => {
+    if (appliedEducationReportIds.includes(report.id)) {
+      showToast(`گزارش «${report.title}» قبلاً در این دوره اعمال شده است.`);
+      return;
     }
+    let appliedCount = 0;
+    setFinanceOverrides(prev => {
+      const next = { ...prev };
+      report.items.forEach(item => {
+        if (item.type === 'none' || item.amount === 0) return;
+        const signedAmount = item.type === 'increase' ? Math.abs(item.amount) : -Math.abs(item.amount);
+        const existing = next[item.studentId] || {};
+        const prevEduAmount = Number(existing.educationAdjustmentAmount || 0);
+        const newReason = item.reason || (item.type === 'increase' ? 'تشویقی آموزش' : 'کسر آموزشی');
+        next[item.studentId] = {
+          ...existing,
+          educationAdjustmentAmount: prevEduAmount + signedAmount,
+          educationAdjustmentReason: existing.educationAdjustmentReason
+            ? `${existing.educationAdjustmentReason} + ${newReason}`
+            : newReason
+        };
+        appliedCount++;
+      });
+      return next;
+    });
+    setAppliedEducationReportIds(prev => prev.includes(report.id) ? prev : [...prev, report.id]);
+    showToast(`تعداد ${appliedCount} مورد تعدیل از گزارش «${report.title}» بدون تغییر در پرونده آموزش، در این دوره اعمال شد.`);
   };
 
   // -------------------------------------------------------------
@@ -1481,6 +1181,11 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       return;
     }
 
+    setActiveDraftPeriodId(null);
+    setFinanceOverrides({});
+    setAppliedEducationReportIds([]);
+    setDraftSavedAt(undefined);
+    setWorkspaceStep('review');
     setStartDate(newPeriodStartDate);
     setEndDate(newPeriodEndDate);
     setIsNewPeriodModalOpen(false);
@@ -1500,7 +1205,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
 
     setIsFinalizing(true);
     try {
-      const periodId = `period-${Date.now()}`;
+      const periodId = activeDraftPeriodId || `period-${Date.now()}`;
       const finalizedDoc: TuitionPeriod = {
         id: periodId,
         title: newPeriodTitle,
@@ -1510,10 +1215,14 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
         totalStudentsCalculated: calculatedTuitions.length,
         totalPayoutAmount: totalNetPayoutSum,
         calculations: calculatedTuitions,
-        createdAt: new Date().toISOString(),
+        financeOverrides,
+        appliedEducationReportIds,
+        transferSummaries,
+        createdAt: tuitionPeriods.find(p => p.id === periodId)?.createdAt || new Date().toISOString(),
         createdByName: currentUser?.fullName || currentUser?.name || currentUser?.username,
         finalizedAt: new Date().toISOString(),
-        finalizedByName: currentUser?.fullName || currentUser?.name || currentUser?.username
+        finalizedByName: currentUser?.fullName || currentUser?.name || currentUser?.username,
+        updatedAt: new Date().toISOString()
       };
 
       // 1. Save finalized period document
@@ -1546,7 +1255,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       // 3. Deduct paid debts from claimsList and save in bulk
       const updatedClaimsMap = new Map<string, StudentClaimRecord>();
       for (const calc of calculatedTuitions) {
-        const debtDeducted = (calc.culturalTransferAmount || 0) + (calc.otherTransferAmount || 0);
+        const debtDeducted = (calc.culturalTransferAmount || 0) + (calc.researchTransferAmount || 0) + (calc.educationTransferAmount || 0) + (calc.otherTransferAmount || 0);
         if (debtDeducted > 0) {
           const studentClaims = claimsList.filter(c => c.studentId === calc.studentId && (c.remainingAmount || 0) > 0);
           let remDeduct = debtDeducted;
@@ -1601,7 +1310,9 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
         await localDb.bulkPut('finance_loans', loansToUpdate);
       }
 
-      setTuitionPeriods(prev => [finalizedDoc, ...prev]);
+      setTuitionPeriods(prev => [finalizedDoc, ...prev.filter(p => p.id !== finalizedDoc.id)]);
+      setActiveDraftPeriodId(null);
+      setDraftSavedAt(undefined);
       setSelectedArchivedPeriod(finalizedDoc);
       setIsFinalizeWarningModalOpen(false);
       setPageMode('archived_periods');
@@ -1638,6 +1349,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
         'شماره شبا (بانک)': item.bankSheba || item.bankAccount || '-',
         'شهریه استحقاقی مصوب (فاکتور بالادستی)': item.grossEarnedTuition || 0,
         'کسر واریز به حساب آشپزخانه (نهار/شام)': item.kitchenTransferAmount || 0,
+        'کسر واریز به مسئول پژوهش': item.researchTransferAmount || 0,
+        'کسر واریز به مسئول آموزش': item.educationTransferAmount || 0,
         'کسر واریز به امور فرهنگی (عتبات/اردو)': item.culturalTransferAmount || 0,
         'کسر واریز به صندوق قرض‌الحسنه (وام/پس‌انداز)': item.qardFundTransferAmount || 0,
         'کسر واریز به سایر حساب‌ها': item.otherTransferAmount || 0,
@@ -1654,6 +1367,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
         'شماره شبا (بانک)': '-',
         'شهریه استحقاقی مصوب (فاکتور بالادستی)': totalGrossTuitionSum,
         'کسر واریز به حساب آشپزخانه (نهار/شام)': totalKitchenTransferSum,
+        'کسر واریز به مسئول پژوهش': totalResearchTransferSum,
+        'کسر واریز به مسئول آموزش': totalEducationTransferSum,
         'کسر واریز به امور فرهنگی (عتبات/اردو)': totalCulturalTransferSum,
         'کسر واریز به صندوق قرض‌الحسنه (وام/پس‌انداز)': totalQardFundTransferSum,
         'کسر واریز به سایر حساب‌ها': totalOtherTransferSum,
@@ -1701,6 +1416,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
         'جمع کسورات نوع ۱': item.type1DeductionsTotal || 0,
         'شهریه استحقاقی (فاکتور بالادستی)': item.grossEarnedTuition || 0,
         'کسر نهار/شام (نوع ۲)': item.kitchenTransferAmount || 0,
+        'کسر مسئول پژوهش (نوع ۲)': item.researchTransferAmount || 0,
+        'کسر مسئول آموزش (نوع ۲)': item.educationTransferAmount || 0,
         'کسر عتبات/اردو (نوع ۲)': item.culturalTransferAmount || 0,
         'قسط وام و صندوق (نوع ۲)': item.qardFundTransferAmount || 0,
         'سایر کسورات نوع ۲': item.otherTransferAmount || 0,
@@ -1750,6 +1467,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
         'جمع کسورات نوع ۱': item.type1DeductionsTotal || 0,
         'شهریه استحقاقی (فاکتور بالادستی)': item.grossEarnedTuition || 0,
         'کسر نهار/شام (نوع ۲)': item.kitchenTransferAmount || 0,
+        'کسر مسئول پژوهش (نوع ۲)': item.researchTransferAmount || 0,
+        'کسر مسئول آموزش (نوع ۲)': item.educationTransferAmount || 0,
         'کسر عتبات/اردو (نوع ۲)': item.culturalTransferAmount || 0,
         'قسط وام و صندوق (نوع ۲)': item.qardFundTransferAmount || 0,
         'سایر کسورات نوع ۲': item.otherTransferAmount || 0,
@@ -1764,6 +1483,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       const totalType1 = calcs.reduce((acc, c) => acc + (c.type1DeductionsTotal || 0), 0);
       const totalType2 = calcs.reduce((acc, c) => acc + (c.type2DeductionsTotal || 0), 0);
       const totalKitchen = calcs.reduce((acc, c) => acc + (c.kitchenTransferAmount || 0), 0);
+      const totalResearch = calcs.reduce((acc, c) => acc + (c.researchTransferAmount || 0), 0);
+      const totalEducation = calcs.reduce((acc, c) => acc + (c.educationTransferAmount || 0), 0);
       const totalQard = calcs.reduce((acc, c) => acc + (c.qardFundTransferAmount || 0), 0);
 
       rows.push({
@@ -1789,6 +1510,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
         'جمع کسورات نوع ۱': totalType1,
         'شهریه استحقاقی (فاکتور بالادستی)': totalGross,
         'کسر نهار/شام (نوع ۲)': totalKitchen,
+        'کسر مسئول پژوهش (نوع ۲)': totalResearch,
+        'کسر مسئول آموزش (نوع ۲)': totalEducation,
         'کسر عتبات/اردو (نوع ۲)': '-' as any,
         'قسط وام و صندوق (نوع ۲)': totalQard,
         'سایر کسورات نوع ۲': '-' as any,
@@ -1960,1116 +1683,198 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       {/* ============================================================= */}
       {pageMode === 'initial_home' && (
         <div className="space-y-6">
-          {/* Top Banner & Title */}
-          <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          {/* Midnight-Navy Executive Intro Banner */}
+          <div className="bg-[#0F1D36] text-white rounded-2xl p-6 border border-slate-800 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shadow-xs border border-emerald-100 shrink-0">
+              <div className="w-12 h-12 rounded-xl bg-white/10 text-emerald-300 flex items-center justify-center border border-white/15 shrink-0">
                 <Coins size={24} />
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-black text-slate-900">سامانه محاسبه و پرداخت شهریه طلاب</h2>
-                  <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-black rounded-lg">
-                    واحد مالی و بودجه
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  مدیریت دوره‌های پرداخت، استخراج کارکرد و حضور طلاب، محاسبه مکانیزه و صدور اسناد
+                <h2 className="text-lg font-black">محاسبه و تسویه شهریه طلاب</h2>
+                <p className="text-xs text-slate-300 mt-1">
+                  دوره پیش‌فرض ۲۱ ماه قبل تا ۲۰ ماه جاری · داده‌های سایر بخش‌ها صرفاً خوانده می‌شوند و هرگز تغییر نمی‌کنند.
                 </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsSettingsModalOpen(true)}
+              className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold border border-white/15 flex items-center gap-2 cursor-pointer shrink-0 transition-colors"
+            >
+              <SlidersHorizontal size={15} />
+              <span>تنظیمات فرمول و قوانین</span>
+            </button>
           </div>
 
-          {/* Clean Slate 2 Grand Action Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 max-w-4xl mx-auto">
-            {/* گزینه ۱: ایجاد دوره پرداخت شهریه */}
+          {/* 2 Action Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto">
             <button
               type="button"
               onClick={() => {
-                setNewPeriodTitle(`شهریه دوره ${today.substring(0, 7)}`);
-                setNewPeriodStartDate(defaultStart);
-                setNewPeriodEndDate(today);
+                const cyc = getDefaultTuitionCycle(0);
+                setNewPeriodTitle(cyc.title);
+                setNewPeriodStartDate(cyc.startDate);
+                setNewPeriodEndDate(cyc.endDate);
                 setIsNewPeriodModalOpen(true);
               }}
-              className="group text-right bg-gradient-to-br from-emerald-600 via-emerald-700 to-teal-800 text-white p-8 rounded-3xl shadow-lg hover:shadow-xl hover:shadow-emerald-600/20 transition-all duration-200 cursor-pointer border border-emerald-500/30 flex flex-col justify-between min-h-[260px] relative overflow-hidden active:scale-[0.99]"
+              className="group text-right bg-emerald-700 hover:bg-emerald-800 text-white p-7 rounded-2xl shadow-sm transition-all cursor-pointer border border-emerald-600/40 flex flex-col justify-between min-h-[220px]"
             >
-              <div className="absolute top-0 left-0 w-36 h-36 bg-white/10 rounded-full blur-2xl pointer-events-none -translate-x-12 -translate-y-12 group-hover:scale-125 transition-transform" />
-              <div className="space-y-4 relative z-10">
-                <div className="w-14 h-14 rounded-2xl bg-white/20 backdrop-blur-xs flex items-center justify-center text-white border border-white/30 shadow-inner group-hover:scale-105 transition-transform">
-                  <CalendarPlus size={32} />
+              <div className="space-y-3">
+                <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center text-white border border-white/20">
+                  <CalendarPlus size={26} />
                 </div>
                 <div>
-                  <h3 className="text-xl font-black text-white">ایجاد دوره پرداخت شهریه</h3>
-                  <p className="text-xs text-emerald-100 mt-2 leading-relaxed font-normal">
-                    تنظیم بازه زمانی دوره پرداخت، بررسی پرونده و آمار فعالیت طلاب، محاسبه مکانیزه و اعمال افزایش یا کاهش دستی و ثبت نهایی دوره.
+                  <h3 className="text-lg font-black">ایجاد دوره جدید شهریه</h3>
+                  <p className="text-xs text-emerald-100 mt-1.5 leading-relaxed">
+                    بازبینی گام‌به‌گام عملکرد تجمیعی طلاب (دوره‌های مطالعاتی، حضور و تاخیر، نمرات مشاوره، رفاهی، بدهی و قرض‌الحسنه) و محاسبه مکانیزه حواله‌ها.
                   </p>
                 </div>
               </div>
-
-              <div className="pt-6 mt-4 border-t border-white/20 flex items-center justify-between text-xs font-bold text-white relative z-10">
-                <span className="flex items-center gap-1.5 bg-white/20 px-3.5 py-1.5 rounded-xl backdrop-blur-xs">
-                  <span>تنظیم بازه زمانی و ورود به دوره</span>
-                  <ArrowLeft size={14} className="group-hover:-translate-x-1 transition-transform" />
-                </span>
-                <span className="text-[11px] text-emerald-200">شروع فرآیند ←</span>
+              <div className="pt-4 mt-4 border-t border-white/20 flex items-center justify-between text-xs font-bold">
+                <span>دوره پیش‌فرض: {defaultCycle.startDate} تا {defaultCycle.endDate}</span>
+                <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform" />
               </div>
             </button>
 
-            {/* گزینه ۲: مشاهده دوره‌های شهریه {بایگانی} */}
             <button
               type="button"
               onClick={() => {
                 setPageMode('archived_periods');
                 setSelectedArchivedPeriod(null);
               }}
-              className="group text-right bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-8 rounded-3xl shadow-lg hover:shadow-xl hover:shadow-indigo-950/20 transition-all duration-200 cursor-pointer border border-indigo-800/40 flex flex-col justify-between min-h-[260px] relative overflow-hidden active:scale-[0.99]"
+              className="group text-right bg-[#0F1D36] hover:bg-slate-900 text-white p-7 rounded-2xl shadow-sm transition-all cursor-pointer border border-slate-800 flex flex-col justify-between min-h-[220px]"
             >
-              <div className="absolute top-0 left-0 w-36 h-36 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none -translate-x-12 -translate-y-12 group-hover:scale-125 transition-transform" />
-              <div className="space-y-4 relative z-10">
-                <div className="w-14 h-14 rounded-2xl bg-white/10 backdrop-blur-xs flex items-center justify-center text-indigo-300 border border-white/20 shadow-inner group-hover:scale-105 transition-transform">
-                  <BookOpen size={30} />
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center text-indigo-300 border border-white/15">
+                    <BookOpen size={26} />
+                  </div>
+                  <span className="text-xs font-mono font-bold text-slate-300 tabular-nums">
+                    {archivedPeriods.length} دوره نهایی‌شده
+                  </span>
                 </div>
                 <div>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xl font-black text-white">مشاهده دوره‌های شهریه {"{بایگانی}"}</h3>
-                    {tuitionPeriods.length > 0 && (
-                      <span className="px-2.5 py-0.5 bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 rounded-full text-xs font-mono font-bold">
-                        {tuitionPeriods.length} دوره
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-300 mt-2 leading-relaxed font-normal">
-                    مشاهده سوابق و اسناد دوره‌های نهایی شده، فیش‌های شهریه پرداخت شده، صورت‌وضعیت بالادستی و خروجی اکسل گزارش‌ها.
+                  <h3 className="text-lg font-black">بایگانی دوره‌های شهریه</h3>
+                  <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                    مشاهده سوابق نهایی‌شده، فیش‌های فردی طلاب، صورت‌وضعیت حواله‌ها و دریافت فایل اکسل رسمی.
                   </p>
                 </div>
               </div>
-
-              <div className="pt-6 mt-4 border-t border-white/15 flex items-center justify-between text-xs font-bold text-white relative z-10">
-                <span className="flex items-center gap-1.5 bg-white/10 px-3.5 py-1.5 rounded-xl backdrop-blur-xs text-indigo-200">
-                  <span>مشاهده آرشیو و فیش‌ها</span>
-                  <ArrowLeft size={14} className="group-hover:-translate-x-1 transition-transform" />
-                </span>
-                <span className="text-[11px] text-slate-400">سوابق نهایی‌شده ←</span>
+              <div className="pt-4 mt-4 border-t border-white/15 flex items-center justify-between text-xs font-bold text-indigo-200">
+                <span>مشاهده آرشیو و گزارش‌ها</span>
+                <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform" />
               </div>
             </button>
           </div>
+
+          {/* Resumable Saved Drafts Section */}
+          {draftPeriods.length > 0 && (
+            <div className="max-w-4xl mx-auto bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <Save size={16} className="text-amber-700" />
+                  <h3 className="text-sm font-black text-slate-900">پیش‌نویس‌های ذخیره‌شده ({draftPeriods.length})</h3>
+                </div>
+                <span className="text-[11px] text-slate-500">می‌توانید محاسبه ناتمام را ادامه دهید</span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {draftPeriods.map(draft => (
+                  <div key={draft.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="font-bold text-xs text-slate-900">{draft.title}</div>
+                      <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                        بازه: {draft.startDate} تا {draft.endDate} · {draft.totalStudentsCalculated || 0} طلبه · {formatToman(draft.totalPayoutAmount || 0)} تومان
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleResumeDraft(draft)}
+                        className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                      >
+                        ادامه پیش‌نویس
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDraft(draft.id, draft.title)}
+                        className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                        title="حذف پیش‌نویس"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* ============================================================= */}
+            {/* ============================================================= */}
       {/* MODE 2: ACTIVE PERIOD (ورود به بخش ایجاد دوره پرداخت شهریه)    */}
       {/* ============================================================= */}
       {pageMode === 'active_period' && (
-        <div className="space-y-5">
-          {/* Active Period Top Bar */}
-          <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <button
-                type="button"
-                onClick={() => setPageMode('initial_home')}
-                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold shrink-0"
-              >
-                <ArrowLeft size={16} />
-                <span>بازگشت به صفحه اصلی دوره‌ها</span>
-              </button>
-              <div className="border-r border-slate-200 pr-3">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-black text-slate-900">{newPeriodTitle || 'دوره پرداخت شهریه'}</h2>
-                  <span className="px-2.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-black rounded-lg">
-                    دوره در حال ویرایش و پردازش
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 font-mono mt-0.5">
-                  بازه زمانی ارزیابی کارکرد: از {startDate} تا {endDate}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-500 font-bold hidden md:inline">مجموع واریزی خالص پایا:</span>
-              <span className="px-3.5 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-black font-mono">
-                {totalNetPayoutSum.toLocaleString('fa-IR')} تومان
-              </span>
-            </div>
-          </div>
-
-          {/* The Two Grand Tabs Requested by User */}
-          <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setCurrentSubTab('activity_info')}
-              className={cn(
-                "flex-1 py-3 px-4 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer",
-                currentSubTab === 'activity_info'
-                  ? "bg-emerald-600 text-white shadow-xs"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-              )}
-            >
-              <Users size={16} />
-              <span>۱. اطلاعات حضور و فعالیت طلاب</span>
-              <span className={cn(
-                "px-2 py-0.5 rounded-md text-[11px] font-bold font-mono",
-                currentSubTab === 'activity_info' ? "bg-emerald-700 text-white" : "bg-slate-100 text-slate-600"
-              )}>
-                {filteredStudents.length} طلبه
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCurrentSubTab('mechanized_calc')}
-              className={cn(
-                "flex-1 py-3 px-4 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer",
-                currentSubTab === 'mechanized_calc'
-                  ? "bg-emerald-600 text-white shadow-xs"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-              )}
-            >
-              <DollarSign size={16} />
-              <span>۲. محاسبه مکانیزه</span>
-              <span className={cn(
-                "px-2 py-0.5 rounded-md text-[11px] font-bold font-mono",
-                currentSubTab === 'mechanized_calc' ? "bg-emerald-700 text-white" : "bg-slate-100 text-slate-600"
-              )}>
-                با امکان اصلاح دستی
-              </span>
-            </button>
-          </div>
-
-      {/* Filter and Date Range Strip */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        {/* Left: Grade and Search */}
-        <div className="flex flex-wrap items-center gap-2.5 flex-1">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-            <Filter size={14} />
-            <span>پایه تحصیلی:</span>
-          </div>
-          <select
-            value={gradeFilter}
-            onChange={e => setGradeFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-emerald-500 cursor-pointer"
-          >
-            <option value="all">همه پایه‌ها</option>
-            <option value="پایه ۷">پایه ۷</option>
-            <option value="پایه ۸">پایه ۸</option>
-            <option value="پایه ۹">پایه ۹</option>
-            <option value="پایه ۱۰">پایه ۱۰</option>
-          </select>
-
-          {/* Search Box */}
-          <div className="relative flex-1 min-w-[200px] max-w-xs">
-            <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="جستجوی طلبه (نام، کدملی، کد موسسه)..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="w-full pr-8 pl-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 outline-none focus:border-emerald-500"
-            />
-          </div>
-        </div>
-
-        {/* Right: Date Range Selector */}
-        <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200 text-xs font-bold">
-          <Calendar size={14} className="text-slate-500 mr-1" />
-          <span className="text-slate-600 text-[11px]">بازه ارزیابی:</span>
-          <div className="w-28">
-            <ShamsiDatePicker
-              value={startDate}
-              onChange={setStartDate}
-              placeholder="از تاریخ"
-            />
-          </div>
-          <span className="text-slate-400">تا</span>
-          <div className="w-28">
-            <ShamsiDatePicker
-              value={endDate}
-              onChange={setEndDate}
-              placeholder="تا تاریخ"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Summary Highlights Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold text-slate-500">تعداد طلاب واجد</span>
-          <div className="text-base font-black text-slate-900 font-mono">{filteredStudents.length} نفر</div>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold text-slate-500">میانگین ساعت مطالعه</span>
-          <div className="text-base font-black text-indigo-700 font-mono">
-            {Math.round(studyAggregations.avgMinutes / 60)} ساعت
-          </div>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold text-slate-500">جلسات حضور ثبت‌شده</span>
-          <div className="text-base font-black text-emerald-700 font-mono">
-            {Object.values(attendanceAggregations).reduce((a, b) => a + b.present, 0)} جلسه
-          </div>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold text-slate-500">غیبت غیرموجه کل</span>
-          <div className="text-base font-black text-rose-700 font-mono">
-            {Object.values(attendanceAggregations).reduce((a, b) => a + b.absentUnexcused, 0)} جلسه
-          </div>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold text-slate-500">کل نمرات الف مشاوره</span>
-          <div className="text-base font-black text-emerald-600 font-mono">
-            {Object.values(counselingAggregations).reduce((a, b) => a + b.countA, 0)} مورد
-          </div>
-        </div>
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold text-slate-500">کل شهریه قابل واریز</span>
-          <div className="text-base font-black text-slate-900 font-mono">
-            {totalNetPayoutSum.toLocaleString('fa-IR')} <span className="text-[10px] text-slate-500 font-normal">تومان</span>
-          </div>
-        </div>
-      </div>
-
-      {/* TAB 1: اطلاعات حضور و فعالیت طلاب (سربرگ‌های ۹ گانه تفکیک‌شده) */}
-      {currentSubTab === 'activity_info' && (
-        <ActivityInfoTabbedView
-          students={students}
-          profiles={profiles}
-          calculatedTuitions={calculatedTuitions}
-          studyPeriods={studyPeriods}
-          studyLogs={studyLogs}
-          studyDailyEntries={studyDailyEntries}
-          attendanceLogs={attendanceLogs}
-          attendanceSettings={attendanceSettings}
-          academicHolidays={academicHolidays}
-          counselingGrades={counselingGrades}
-          mealReservations={mealReservations}
-          mealPeriods={mealPeriods}
-          lunchItems={lunchItems}
-          claimsList={claimsList}
-          claimCategories={claimCategories}
-          destinationAccounts={destinationAccounts}
-          loans={loans}
-          settings={settings}
+        <TuitionRedesignWorkspace
+          periodTitle={newPeriodTitle}
+          setPeriodTitle={setNewPeriodTitle}
           startDate={startDate}
           endDate={endDate}
+          onChangeStartDate={val => {
+            setStartDate(val);
+            setNewPeriodStartDate(val);
+          }}
+          onChangeEndDate={val => {
+            setEndDate(val);
+            setNewPeriodEndDate(val);
+          }}
+          onShiftCycle={handleShiftCycle}
+          onResetCurrentCycle={handleResetCurrentCycle}
+          onBackHome={() => setPageMode('initial_home')}
+          onSaveDraft={handleSaveDraft}
+          isSavingDraft={isSavingDraft}
+          draftSavedAt={draftSavedAt}
+          onOpenSettings={() => setIsSettingsModalOpen(true)}
+          onOpenFinalize={() => setIsFinalizeWarningModalOpen(true)}
+          onOpenSlip={item => setSelectedSlipDetail(item)}
+          onOpenDossier={studentId => setDossierStudentId(studentId)}
+          onOpenGeneralPrint={() => setIsGeneralPrintOpen(true)}
+          onOpenUpperManagementPrint={() => setIsUpperManagementPrintOpen(true)}
+          onExportFullExcel={handleExportInternalExcel}
+          onExportUpperExcel={handleExportUpperManagementExcel}
+          onRefreshAttendance={() => refreshAttendanceFromCloud(true)}
+          onRefreshCounseling={() => refreshCounselingGradesFromCloud(true)}
+          isRefreshingAttendance={isRefreshingAttendance}
+          isRefreshingCounseling={isRefreshingCounseling}
+          rows={workspaceStep === 'calculate' ? scopedRows : allReviewRows}
+          studyPeriods={studyAggregationResult.periods}
+          totalMandatoryStudyMinutes={studyAggregationResult.totalMandatoryMinutes}
+          avgStudyMinutes={studyAggregationResult.averageMinutes}
+          settings={settings}
+          destinationAccounts={destinationAccounts}
+          educationReports={educationReports}
+          appliedEducationReportIds={appliedEducationReportIds}
+          onApplyEduReport={handleApplyEduReport}
           gradeFilter={gradeFilter}
           setGradeFilter={setGradeFilter}
+          uniqueGrades={uniqueGrades}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
-          studentOverrides={studentOverrides}
-          setStudentOverrides={setStudentOverrides}
-          onOpenSlipDetail={(item) => setSelectedSlipDetail(item)}
-          onOpenEditProfile={(s) => openEditProfile(s)}
-          onNavigateToMechanized={() => setCurrentSubTab('mechanized_calc')}
-          onOpenDebtModal={(st) => {
-            setSelectedStudentForDebtDetail(st);
-          }}
-          onRefreshCounselingGrades={() => refreshCounselingGradesFromCloud(true)}
-          isRefreshingCounseling={isRefreshingCounseling}
-          onRefreshAttendance={() => refreshAttendanceFromCloud(true)}
-          isRefreshingAttendance={isRefreshingAttendance}
+          calcScopeMode={calcScopeMode}
+          setCalcScopeMode={setCalcScopeMode}
+          selectedCalcGrade={selectedCalcGrade}
+          setSelectedCalcGrade={setSelectedCalcGrade}
+          selectedCalcStudentId={selectedCalcStudentId}
+          setSelectedCalcStudentId={setSelectedCalcStudentId}
+          allStudentsOptions={allStudentsOptions}
+          onUpdateOverride={handleUpdateOverride}
+          onResetStudentOverrides={handleResetStudentOverrides}
+          currentStep={workspaceStep}
+          setCurrentStep={setWorkspaceStep}
         />
       )}
 
-      {/* TAB 2: محاسبه مکانیزه */}
-      {currentSubTab === 'mechanized_calc' && (
-        <div className="space-y-5">
-          {/* Period Date & Formula Controls Header */}
-          <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
-                  <DollarSign size={20} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-slate-900">محاسبه مکانیزه و اصلاحات دستی شهریه طلاب</h3>
-                  <p className="text-[11px] text-slate-500">
-                    شهریه‌ها به صورت هوشمند بر اساس آمار حضور و مطالعه محاسبه شده‌اند. می‌توانید مبالغ را بررسی و به صورت موردی تغییر دهید.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsModalOpen(true)}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <SlidersHorizontal size={14} className="text-emerald-400" />
-                  <span>تنظیمات فرمول محاسبه شهریه</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsFinalizeWarningModalOpen(true)}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <CheckCheck size={16} />
-                  <span>ثبت نهایی شهریه</span>
-                </button>
-              </div>
-            </div>
-
-                {/* Targeted Calculation Scope Control Bar */}
-                <div className="bg-emerald-50/60 p-3.5 rounded-2xl border border-emerald-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-emerald-900 flex items-center gap-1">
-                      <Filter size={14} className="text-emerald-700" />
-                      <span>دامنه محاسبه مکانیزه:</span>
-                    </span>
-
-                    <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-emerald-200 shadow-2xs">
-                      <button
-                        type="button"
-                        onClick={() => setCalcScopeMode('all')}
-                        className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                          calcScopeMode === 'all'
-                            ? "bg-emerald-600 text-white shadow-2xs"
-                            : "text-slate-600 hover:bg-slate-50"
-                        )}
-                      >
-                        همه طلاب ({students.length} نفر)
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCalcScopeMode('grade')}
-                        className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                          calcScopeMode === 'grade'
-                            ? "bg-emerald-600 text-white shadow-2xs"
-                            : "text-slate-600 hover:bg-slate-50"
-                        )}
-                      >
-                        پایه تحصیلی خاص
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCalcScopeMode('individual')}
-                        className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                          calcScopeMode === 'individual'
-                            ? "bg-emerald-600 text-white shadow-2xs"
-                            : "text-slate-600 hover:bg-slate-50"
-                        )}
-                      >
-                        یک طلبه خاص (دستی)
-                      </button>
-                    </div>
-                  </div>
-
-                  {calcScopeMode === 'grade' && (
-                    <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-emerald-200">
-                      <span className="text-xs text-slate-700 font-bold">پایه تحصیلی:</span>
-                      <select
-                        value={selectedCalcGrade}
-                        onChange={e => setSelectedCalcGrade(e.target.value)}
-                        className="bg-transparent text-xs font-bold text-slate-900 outline-none cursor-pointer"
-                      >
-                        <option value="پایه ۷">پایه ۷</option>
-                        <option value="پایه ۸">پایه ۸</option>
-                        <option value="پایه ۹">پایه ۹</option>
-                        <option value="پایه ۱۰">پایه ۱۰</option>
-                        <option value="پایه ۱۱">پایه ۱۱</option>
-                        <option value="پایه ۱۲">پایه ۱۲</option>
-                      </select>
-                    </div>
-                  )}
-
-                  {calcScopeMode === 'individual' && (
-                    <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-emerald-200">
-                      <span className="text-xs text-slate-700 font-bold">انتخاب طلبه:</span>
-                      <select
-                        value={selectedCalcStudentId}
-                        onChange={e => setSelectedCalcStudentId(e.target.value)}
-                        className="bg-transparent text-xs font-bold text-slate-900 outline-none cursor-pointer max-w-xs"
-                      >
-                        <option value="">-- انتخاب طلبه --</option>
-                        {[...students].sort(compareStudentsByLastName).map(s => (
-                          <option key={s.id} value={s.id}>{formatStudentDisplayName(s)} (پایه {s.grade || ''})</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                {/* Period Title & Dates Picker Form */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
-                  <div className="md:col-span-2 space-y-1">
-                    <label className="block text-[11px] font-bold text-slate-700">عنوان دوره شهریه:</label>
-                    <input
-                      type="text"
-                      value={newPeriodTitle}
-                      onChange={e => setNewPeriodTitle(e.target.value)}
-                      placeholder="مثلا: شهریه مهر ماه ۱۴۰۳"
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-bold text-slate-700">تاریخ شروع بازه:</label>
-                    <ShamsiDatePicker
-                      value={startDate}
-                      onChange={setStartDate}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-800 outline-none"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-bold text-slate-700">تاریخ پایان بازه:</label>
-                    <ShamsiDatePicker
-                      value={endDate}
-                      onChange={setEndDate}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-800 outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Prompt for Education Financial Reports (گزارش‌های مالی ارسالی از آموزش) */}
-                {pendingEduReports.length > 0 && (
-                  <div className="space-y-3">
-                    {pendingEduReports.map(report => (
-                      <div key={report.id} className="bg-gradient-to-r from-amber-50 via-indigo-50 to-emerald-50 rounded-3xl p-4 sm:p-5 border-2 border-indigo-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div className="flex items-start gap-3">
-                          <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
-                            <FileSpreadsheet size={20} />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-black text-sm text-slate-900">گزارش مالی ارسالی از مسئول آموزش: «{report.title}»</span>
-                              <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[10px] font-bold">
-                                {report.dateRangeStr || report.month}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">
-                                {report.items.length} طلبه دارای تغییر
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-600 mt-1">
-                              مسئول آموزش ({report.senderUserName}) این گزارش را برای اعمال در شهریه ارسال نموده است. آیا مایلید این گزارش به صورت خودکار در بخش افزایش/کاهش دستی شهریه این دوره اعمال شود؟
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => handleApplyEduReport(report)}
-                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
-                          >
-                            <CheckCircle2 size={16} />
-                            <span>بله، اعمال خودکار در افزایش/کاهش دستی شهریه</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedEduReportForPreview(report)}
-                            className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all cursor-pointer"
-                          >
-                            مشاهده جزئیات
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Report View Mode Switcher Strip */}
-              <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="bg-slate-100 p-1 rounded-2xl flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setReportViewMode('upper_management')}
-                    className={cn(
-                      "py-2 px-3.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5",
-                      reportViewMode === 'upper_management'
-                        ? "bg-white text-emerald-800 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    <FileText size={14} className={reportViewMode === 'upper_management' ? "text-emerald-600" : "text-slate-400"} />
-                    <span>۱. صورت‌وضعیت و فاکتور تفکیکی بالادستی</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setReportViewMode('internal_detailed')}
-                    className={cn(
-                      "py-2 px-3.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5",
-                      reportViewMode === 'internal_detailed'
-                        ? "bg-white text-emerald-800 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    <BookOpen size={14} className={reportViewMode === 'internal_detailed' ? "text-emerald-600" : "text-slate-400"} />
-                    <span>۲. گزارش تفصیلی و اصلاحات دستی</span>
-                  </button>
-                </div>
-
-                {/* Actions */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleExportUpperManagementExcel}
-                    className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Download size={14} />
-                    <span>اکسل بالادستی</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportInternalExcel}
-                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Download size={14} />
-                    <span>اکسل تفصیلی</span>
-                  </button>
-                </div>
-              </div>
-
-          {/* VIEW 1: UPPER MANAGEMENT RECONCILIATION & 4-WAY TRANSFERS */}
-          {reportViewMode === 'upper_management' && (
-            <div className="space-y-4">
-              {/* 5 KPI Cards for Transfers */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-                {/* 1. مجموع فاکتور بالادستی */}
-                <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-4 rounded-3xl shadow-sm space-y-1.5">
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span className="font-bold">مجموع فاکتور بالادستی</span>
-                    <Coins size={16} className="text-amber-400" />
-                  </div>
-                  <div className="text-lg font-black font-mono text-amber-300">
-                    {totalGrossTuitionSum.toLocaleString('fa-IR')} <span className="text-[10px] font-sans font-normal text-slate-300">تومان</span>
-                  </div>
-                  <p className="text-[10px] text-slate-400">شهریه استحقاقی پس از کسر غیبت‌ها</p>
-                </div>
-
-                {/* 2. حواله ۱: سهم آشپزخانه */}
-                <div className="bg-white p-4 rounded-3xl border border-amber-200 shadow-2xs space-y-1.5">
-                  <div className="flex items-center justify-between text-slate-700">
-                    <span className="font-bold flex items-center gap-1">
-                      <UtensilsCrossed size={14} className="text-amber-600" />
-                      <span>حواله ۱: سهم آشپزخانه</span>
-                    </span>
-                    <span className="text-[10px] bg-amber-50 text-amber-800 px-1.5 py-0.5 rounded font-bold">نهار/شام</span>
-                  </div>
-                  <div className="text-base font-black font-mono text-amber-700">
-                    {totalKitchenTransferSum.toLocaleString('fa-IR')} <span className="text-[10px] font-sans font-normal text-slate-500">تومان</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500">واریز به حساب سلف و آشپزخانه</p>
-                </div>
-
-                {/* 3. حواله ۲: سهم امور فرهنگی و عتبات */}
-                <div className="bg-white p-4 rounded-3xl border border-teal-200 shadow-2xs space-y-1.5">
-                  <div className="flex items-center justify-between text-slate-700">
-                    <span className="font-bold flex items-center gap-1">
-                      <BookOpen size={14} className="text-teal-600" />
-                      <span>حواله ۲: امور فرهنگی</span>
-                    </span>
-                    <span className="text-[10px] bg-teal-50 text-teal-800 px-1.5 py-0.5 rounded font-bold">عتبات/اردو</span>
-                  </div>
-                  <div className="text-base font-black font-mono text-teal-700">
-                    {totalCulturalTransferSum.toLocaleString('fa-IR')} <span className="text-[10px] font-sans font-normal text-slate-500">تومان</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500">واریز به حساب امور فرهنگی و زیارتی</p>
-                </div>
-
-                {/* 4. حواله ۳: سهم صندوق قرض‌الحسنه */}
-                <div className="bg-white p-4 rounded-3xl border border-indigo-200 shadow-2xs space-y-1.5">
-                  <div className="flex items-center justify-between text-slate-700">
-                    <span className="font-bold flex items-center gap-1">
-                      <CreditCard size={14} className="text-indigo-600" />
-                      <span>حواله ۳: صندوق قرض‌الحسنه</span>
-                    </span>
-                    <span className="text-[10px] bg-indigo-50 text-indigo-800 px-1.5 py-0.5 rounded font-bold">وام/پس‌انداز</span>
-                  </div>
-                  <div className="text-base font-black font-mono text-indigo-700">
-                    {totalQardFundTransferSum.toLocaleString('fa-IR')} <span className="text-[10px] font-sans font-normal text-slate-500">تومان</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500">واریز اقساط وام و پس‌انداز طلاب</p>
-                </div>
-
-                {/* 5. حواله ۴: فایل پرداخت پایا طلاب */}
-                <div className="bg-emerald-50/80 p-4 rounded-3xl border border-emerald-300 shadow-2xs space-y-1.5">
-                  <div className="flex items-center justify-between text-emerald-900">
-                    <span className="font-black flex items-center gap-1">
-                      <CheckCheck size={14} className="text-emerald-700" />
-                      <span>حواله ۴: فایل پایا طلاب</span>
-                    </span>
-                    <span className="text-[10px] bg-emerald-200 text-emerald-900 px-1.5 py-0.5 rounded font-bold">خالص واریزی</span>
-                  </div>
-                  <div className="text-base font-black font-mono text-emerald-800">
-                    {totalNetPayoutSum.toLocaleString('fa-IR')} <span className="text-[10px] font-sans font-normal text-emerald-900">تومان</span>
-                  </div>
-                  <p className="text-[10px] text-emerald-700 font-medium">واریز مستقیم به شماره حساب/شبا طلاب</p>
-                </div>
-              </div>
-
-              {/* Accounting Balance Verification Bar */}
-              <div className="p-3.5 bg-emerald-500/10 rounded-2xl border border-emerald-300 flex items-center justify-between text-xs text-emerald-950 font-bold">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
-                  <span>
-                    تراز حسابداری ۱۰۰٪ معتبر است: فاکتور بالادستی ({totalGrossTuitionSum.toLocaleString('fa-IR')} ت) = پایا طلاب ({totalNetPayoutSum.toLocaleString('fa-IR')} ت) + آشپزخانه ({totalKitchenTransferSum.toLocaleString('fa-IR')} ت) + فرهنگی ({totalCulturalTransferSum.toLocaleString('fa-IR')} ت) + صندوق ({totalQardFundTransferSum.toLocaleString('fa-IR')} ت)
-                  </span>
-                </div>
-                <span className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-mono">
-                  تراز برقرار ✓
-                </span>
-              </div>
-
-              {/* Upper Management Table */}
-              <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-black">
-                        <th className="py-3 px-3">ردیف</th>
-                        <th className="py-3 px-3">نام و نام خانوادگی</th>
-                        <th className="py-3 px-3">پایه</th>
-                        <th className="py-3 px-3">شماره شبا بانکی</th>
-                        <th className="py-3 px-3 text-amber-900 bg-amber-50/50">شهریه استحقاقی (فاکتور بالادستی)</th>
-                        <th className="py-3 px-3 text-amber-800">کسر آشپزخانه</th>
-                        <th className="py-3 px-3 text-teal-800">کسر فرهنگی</th>
-                        <th className="py-3 px-3 text-indigo-800">کسر صندوق/وام</th>
-                        <th className="py-3 px-3 text-slate-700">سایر حواله‌ها</th>
-                        <th className="py-3 px-3 font-black text-emerald-900 bg-emerald-50/60">خالص واریز به طلبه (پایا)</th>
-                        <th className="py-3 px-3 text-center">ریز فاکتور</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {calculatedTuitions.length === 0 ? (
-                        <tr>
-                          <td colSpan={11} className="text-center py-10 text-slate-400 font-bold">
-                            اطلاعاتی برای نمایش موجود نیست.
-                          </td>
-                        </tr>
-                      ) : (
-                        calculatedTuitions.map((calc, idx) => (
-                          <tr key={calc.studentId} className="hover:bg-slate-50/70 transition-colors">
-                            <td className="py-3 px-3 font-mono text-slate-400">{idx + 1}</td>
-                            <td className="py-3 px-3">
-                              <span className="font-bold text-slate-900 block">{resolveStudentDisplayNameFromList(students, calc.studentId, calc.studentName)}</span>
-                              <span className="text-[10px] text-slate-400 font-mono">
-                                {calc.nationalId || calc.instituteCode || '---'}
-                              </span>
-                            </td>
-                            <td className="py-3 px-3 text-slate-600 font-bold">{calc.grade}</td>
-                            <td className="py-3 px-3 font-mono text-[11px] text-slate-600">
-                              {calc.bankSheba ? (
-                                <span className="text-slate-800 font-bold">{calc.bankSheba}</span>
-                              ) : calc.bankAccount ? (
-                                <span>حساب: {calc.bankAccount}</span>
-                              ) : (
-                                <span className="text-rose-400">ثبت نشده</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-3 font-mono font-bold text-amber-900 bg-amber-50/30">
-                              {(calc.grossEarnedTuition || 0).toLocaleString('fa-IR')}
-                            </td>
-                            <td className="py-3 px-3 font-mono text-amber-700 font-medium">
-                              {(calc.kitchenTransferAmount || 0) > 0 ? (
-                                `-${(calc.kitchenTransferAmount || 0).toLocaleString('fa-IR')}`
-                              ) : (
-                                '-'
-                              )}
-                            </td>
-                            <td className="py-3 px-3 font-mono text-teal-700 font-medium">
-                              {(calc.culturalTransferAmount || 0) > 0 ? (
-                                `-${(calc.culturalTransferAmount || 0).toLocaleString('fa-IR')}`
-                              ) : (
-                                '-'
-                              )}
-                            </td>
-                            <td className="py-3 px-3 font-mono text-indigo-700 font-medium">
-                              {(calc.qardFundTransferAmount || 0) > 0 ? (
-                                `-${(calc.qardFundTransferAmount || 0).toLocaleString('fa-IR')}`
-                              ) : (
-                                '-'
-                              )}
-                            </td>
-                            <td className="py-3 px-3 font-mono text-slate-600">
-                              {(calc.otherTransferAmount || 0) > 0 ? (
-                                `-${(calc.otherTransferAmount || 0).toLocaleString('fa-IR')}`
-                              ) : (
-                                '-'
-                              )}
-                            </td>
-                            <td className="py-3 px-3 font-mono font-black text-emerald-800 text-sm bg-emerald-50/40">
-                              {(calc.netPayableTuition || 0).toLocaleString('fa-IR')} تومان
-                            </td>
-                            <td className="py-3 px-3 text-center">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedSlipDetail(calc)}
-                                className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer"
-                              >
-                                مشاهده
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Bottom Summary Bar for Upper Management */}
-                <div className="bg-slate-50 border-t border-slate-200 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs">
-                  <div className="flex flex-wrap items-center gap-4 text-slate-700 font-bold">
-                    <span>تعداد طلاب: {calculatedTuitions.length} نفر</span>
-                    <span>•</span>
-                    <span className="text-amber-800">مجموع فاکتور بالادستی: {totalGrossTuitionSum.toLocaleString('fa-IR')} ت</span>
-                    <span>•</span>
-                    <span className="text-slate-600">مجموع حواله‌های انتقالی: {totalType2DeductionsSum.toLocaleString('fa-IR')} ت</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-700 font-bold">مجموع واریز پایا طلاب:</span>
-                    <span className="text-base font-black text-emerald-800 font-mono">
-                      {totalNetPayoutSum.toLocaleString('fa-IR')} تومان
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* VIEW 2: INTERNAL DETAILED AUDIT WITH EDITABLE MANUAL ADJUSTMENTS */}
-          {reportViewMode === 'internal_detailed' && (
-            <div className="space-y-4">
-              {/* Filter & View Mode Controls Strip */}
-              <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Filter size={15} className="text-indigo-600" />
-                    <span>فیلتر بر اساس پایه:</span>
-                  </span>
-                  {['all', 'پایه 7', 'پایه 8', 'پایه 9', 'پایه 10', 'پایه 11', 'پایه 12'].map((g) => (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => setGradeFilter(g)}
-                      className={cn(
-                        "px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer",
-                        gradeFilter === g
-                          ? "bg-indigo-600 text-white shadow-xs"
-                          : "bg-slate-100 hover:bg-slate-200 text-slate-600"
-                      )}
-                    >
-                      {g === 'all' ? 'همه پایه‌ها' : g}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {/* Search */}
-                  <div className="relative">
-                    <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={e => setSearchQuery(e.target.value)}
-                      placeholder="جستجوی نام یا کدملی..."
-                      className="pr-8 pl-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 outline-hidden focus:border-indigo-500 w-44"
-                    />
-                  </div>
-
-                  {/* Compact / Detailed View Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setIsCompactView(!isCompactView)}
-                    className={cn(
-                      "px-3 py-1.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer",
-                      isCompactView
-                        ? "bg-amber-50 border-amber-300 text-amber-900"
-                        : "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100"
-                    )}
-                  >
-                    <SlidersHorizontal size={14} />
-                    <span>{isCompactView ? 'حالت نمایش جمع و جور (فعال)' : 'حالت نمایش تفصیلی کامل'}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
-                  <div>
-                    <span className="font-black text-xs block">
-                      {isCompactView ? 'جدول تجمیعی شهریه (کسورات نوع ۱ و ۲ به صورت خلاصه)' : 'جدول تفصیلی شهریه با نمایش تمامی فاکتورها، بدهی‌ها، اضافات و کسورات مستقل'}
-                    </span>
-                    <span className="text-[10px] text-slate-400">
-                      مسئول مالی می‌تواند مبالغ تعدیل دستی و سایر فاکتورها را مستقیماً ویرایش نماید.
-                    </span>
-                  </div>
-                  <span className="font-mono text-xs text-emerald-400 font-bold">{calculatedTuitions.length} طلبه</span>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-black">
-                        <th className="py-3 px-2 text-center">ردیف</th>
-                        <th className="py-3 px-2">نام طلبه و کدملی</th>
-                        <th className="py-3 px-2 text-center">پایه</th>
-                        <th className="py-3 px-2 text-center">شهریه پایه</th>
-
-                        {isCompactView ? (
-                          <>
-                            <th className="py-3 px-2 text-center text-emerald-700">کل مزایا (+)</th>
-                            <th className="py-3 px-2 text-center text-rose-700">کسورات نوع ۱ (-)</th>
-                            <th className="py-3 px-2 text-center text-amber-900">شهریه استحقاقی</th>
-                            <th className="py-3 px-2 text-center text-rose-700">کسورات نوع ۲ (انتقالی)</th>
-                          </>
-                        ) : (
-                          <>
-                            <th className="py-3 px-2 text-center text-emerald-700">تاهل/اولاد</th>
-                            <th className="py-3 px-2 text-center text-emerald-700">معمم/مسکن</th>
-                            <th className="py-3 px-2 text-center text-emerald-700">مطالعه مازاد</th>
-                            <th className="py-3 px-2 text-center text-emerald-700">مشاوره</th>
-                            <th className="py-3 px-2 text-center text-rose-700">کسری مطالعه</th>
-                            <th className="py-3 px-2 text-center text-rose-700">غیبت غیرموجه</th>
-                            <th className="py-3 px-2 text-center text-rose-700">کسر نهار</th>
-                            <th className="py-3 px-2 text-center text-rose-700">وام/اقساط</th>
-                            <th className="py-3 px-2 text-center text-teal-800">کمک به صندوق</th>
-                            <th className="py-3 px-2 text-center text-rose-700">سایر بدهی‌ها</th>
-                            <th className="py-3 px-2 text-center text-amber-900">شهریه استحقاقی</th>
-                          </>
-                        )}
-
-                        <th className="py-3 px-2 text-center text-indigo-800 bg-indigo-50/50">تعدیل دستی (تومان)</th>
-                        <th className="py-3 px-2 text-center text-indigo-800 bg-indigo-50/50">علت تعدیل دستی</th>
-                        <th className="py-3 px-3 text-center font-black text-emerald-900 bg-emerald-50/40">خالص واریزی</th>
-                        <th className="py-3 px-2 text-center">عملیات</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {calculatedTuitions.length === 0 ? (
-                        <tr>
-                          <td colSpan={isCompactView ? 11 : 17} className="text-center py-10 text-slate-400 font-bold">
-                            اطلاعاتی مطابق با فیلتر انتخابی موجود نیست.
-                          </td>
-                        </tr>
-                      ) : (
-                        calculatedTuitions.map((calc, idx) => (
-                          <tr key={calc.studentId} className="hover:bg-slate-50/70 transition-colors">
-                            <td className="py-3 px-2 text-center font-mono text-slate-400">{idx + 1}</td>
-                            <td className="py-3 px-2">
-                              <span className="font-bold text-slate-900 block">{resolveStudentDisplayNameFromList(students, calc.studentId, calc.studentName)}</span>
-                              <span className="text-[10px] text-slate-400 font-mono">
-                                {calc.nationalId || '---'}
-                              </span>
-                            </td>
-                            <td className="py-3 px-2 text-center text-slate-600 font-bold">{calc.grade}</td>
-                            <td className="py-3 px-2 text-center font-mono text-slate-700">
-                              {(calc.baseTuition || 0).toLocaleString('fa-IR')}
-                            </td>
-
-                            {isCompactView ? (
-                              <>
-                                <td className="py-3 px-2 text-center font-mono text-emerald-700 font-bold">
-                                  +{(calc.totalAdditions || 0).toLocaleString('fa-IR')}
-                                </td>
-                                <td className="py-3 px-2 text-center font-mono text-rose-700 font-bold">
-                                  -{(calc.type1DeductionsTotal || 0).toLocaleString('fa-IR')}
-                                </td>
-                                <td className="py-3 px-2 text-center font-mono text-amber-900 font-bold">
-                                  {(calc.grossEarnedTuition || 0).toLocaleString('fa-IR')}
-                                </td>
-                                <td className="py-3 px-2 text-center font-mono text-rose-700 font-bold">
-                                  -{(calc.type2DeductionsTotal || 0).toLocaleString('fa-IR')}
-                                </td>
-                              </>
-                            ) : (
-                              <>
-                                {/* تاهل و اولاد */}
-                                <td className="py-3 px-2 text-center font-mono text-slate-600">
-                                  {((calc.maritalBonus || 0) + (calc.childAllowanceTotal || 0)) > 0
-                                    ? `+${((calc.maritalBonus || 0) + (calc.childAllowanceTotal || 0)).toLocaleString('fa-IR')}`
-                                    : '-'}
-                                </td>
-                                {/* معمم و مسکن */}
-                                <td className="py-3 px-2 text-center font-mono text-slate-600">
-                                  {((calc.turbanAllowance || 0) + (calc.housingAllowance || 0)) > 0
-                                    ? `+${((calc.turbanAllowance || 0) + (calc.housingAllowance || 0)).toLocaleString('fa-IR')}`
-                                    : '-'}
-                                </td>
-                                {/* مطالعه مازاد */}
-                                <td className="py-3 px-2 text-center font-mono text-emerald-700 font-bold">
-                                  {(calc.studyBonusAmount || 0) > 0 ? `+${(calc.studyBonusAmount || 0).toLocaleString('fa-IR')}` : '-'}
-                                </td>
-                                {/* مشاوره (ارزیابی الف، ب، ج، د) */}
-                                <td className="py-3 px-2 text-center font-mono text-slate-600">
-                                  <div>
-                                    <span>{(calc.counselingBonusAmount || 0) > 0 ? `+${(calc.counselingBonusAmount || 0).toLocaleString('fa-IR')}` : '-'}</span>
-                                    {(calc.counselingGradeACount || calc.counselingGradeBCount || calc.counselingGradeCCount || calc.counselingGradeDCount) ? (
-                                      <div className="text-[10px] text-slate-500 font-sans flex items-center justify-center gap-0.5 mt-0.5">
-                                        {calc.counselingGradeACount > 0 && <span className="bg-emerald-100 text-emerald-800 px-1 rounded font-bold">{calc.counselingGradeACount}الف</span>}
-                                        {calc.counselingGradeBCount > 0 && <span className="bg-blue-100 text-blue-800 px-1 rounded font-bold">{calc.counselingGradeBCount}ب</span>}
-                                        {calc.counselingGradeCCount > 0 && <span className="bg-amber-100 text-amber-800 px-1 rounded font-bold">{calc.counselingGradeCCount}ج</span>}
-                                        {calc.counselingGradeDCount > 0 && <span className="bg-rose-100 text-rose-800 px-1 rounded font-bold">{calc.counselingGradeDCount}د</span>}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                </td>
-                                {/* کسری مطالعه */}
-                                <td className="py-3 px-2 text-center font-mono text-rose-700">
-                                  {(calc.studyPenaltyAmount || 0) > 0 ? `-${(calc.studyPenaltyAmount || 0).toLocaleString('fa-IR')}` : '-'}
-                                </td>
-                                {/* غیبت غیرموجه */}
-                                <td className="py-3 px-2 text-center font-mono text-rose-700">
-                                  {(calc.absencePenaltyAmount || 0) > 0 ? `-${(calc.absencePenaltyAmount || 0).toLocaleString('fa-IR')}` : '-'}
-                                </td>
-                                {/* کسر نهار */}
-                                <td className="py-3 px-2 text-center font-mono text-rose-700">
-                                  {(calc.kitchenTransferAmount || 0) > 0 ? `-${(calc.kitchenTransferAmount || 0).toLocaleString('fa-IR')}` : '-'}
-                                </td>
-                                {/* اقساط وام */}
-                                <td className="py-3 px-2 text-center font-mono text-rose-700">
-                                  {(calc.loanInstallmentDeduction || calc.qardFundTransferAmount || 0) > 0 ? `-${(calc.loanInstallmentDeduction || calc.qardFundTransferAmount || 0).toLocaleString('fa-IR')}` : '-'}
-                                </td>
-                                {/* کمک به صندوق */}
-                                <td className="py-3 px-2 text-center font-mono text-teal-800 font-bold">
-                                  {(calc.fundContributionDeduction || calc.fundDeduction || 0) > 0
-                                    ? `-${(calc.fundContributionDeduction || calc.fundDeduction || 0).toLocaleString('fa-IR')}`
-                                    : '-'}
-                                </td>
-                                {/* سایر بدهی‌ها (تفصیلی) */}
-                                <td className="py-3 px-2 text-center font-mono text-rose-700">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedStudentForDebtDetail(calc)}
-                                    className="hover:underline hover:text-rose-900 cursor-pointer font-bold inline-flex items-center gap-1 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200"
-                                    title="کلیک جهت مشاهده عناوین و ویرایش تفصیلی بدهی‌ها"
-                                  >
-                                    <span>
-                                      {((calc.culturalTransferAmount || 0) + (calc.otherTransferAmount || 0)) > 0
-                                        ? `-${((calc.culturalTransferAmount || 0) + (calc.otherTransferAmount || 0)).toLocaleString('fa-IR')}`
-                                        : '۰'}
-                                    </span>
-                                    <Eye size={12} className="text-rose-600" />
-                                  </button>
-                                </td>
-                                {/* شهریه استحقاقی */}
-                                <td className="py-3 px-2 text-center font-mono text-amber-900 font-bold">
-                                  {(calc.grossEarnedTuition || 0).toLocaleString('fa-IR')}
-                                </td>
-                              </>
-                            )}
-
-                            {/* Editable Manual Adjustment Amount */}
-                            <td className="py-2.5 px-2 bg-indigo-50/20 text-center">
-                              <input
-                                type="number"
-                                placeholder="0"
-                                value={studentOverrides[calc.studentId]?.manualAdjustmentAmount ?? (calc.manualAdjustmentAmount || '')}
-                                onChange={e => {
-                                  const val = e.target.value === '' ? undefined : Number(e.target.value);
-                                  setStudentOverrides(prev => ({
-                                    ...prev,
-                                    [calc.studentId]: {
-                                      ...prev[calc.studentId],
-                                      manualAdjustmentAmount: val
-                                    }
-                                  }));
-                                }}
-                                className={cn(
-                                  "w-24 px-2 py-1.5 border rounded-lg text-xs font-mono font-bold outline-hidden transition-all text-center",
-                                  (studentOverrides[calc.studentId]?.manualAdjustmentAmount || calc.manualAdjustmentAmount || 0) > 0
-                                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                                    : (studentOverrides[calc.studentId]?.manualAdjustmentAmount || calc.manualAdjustmentAmount || 0) < 0
-                                    ? "bg-rose-50 border-rose-300 text-rose-800"
-                                    : "bg-white border-slate-200 text-slate-700 focus:border-indigo-500"
-                                )}
-                              />
-                            </td>
-
-                            {/* Editable Manual Adjustment Reason */}
-                            <td className="py-2.5 px-2 bg-indigo-50/20">
-                              <input
-                                type="text"
-                                placeholder="علت..."
-                                value={studentOverrides[calc.studentId]?.manualAdjustmentReason ?? (calc.manualAdjustmentReason || '')}
-                                onChange={e => {
-                                  const val = e.target.value;
-                                  setStudentOverrides(prev => ({
-                                    ...prev,
-                                    [calc.studentId]: {
-                                      ...prev[calc.studentId],
-                                      manualAdjustmentReason: val
-                                    }
-                                  }));
-                                }}
-                                className="w-28 px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-hidden focus:border-indigo-500"
-                              />
-                            </td>
-
-                            <td className="py-3 px-3 text-center font-mono font-black text-emerald-800 text-sm bg-emerald-50/40">
-                              {(calc.netPayableTuition || 0).toLocaleString('fa-IR')}
-                            </td>
-                            <td className="py-3 px-2 text-center">
-                              <button
-                                type="button"
-                                id={`btn-details-${calc.studentId}`}
-                                onClick={() => setSelectedSlipDetail(calc)}
-                                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer mx-auto shadow-2xs"
-                              >
-                                <Eye size={13} className="text-indigo-600" />
-                                <span>جزئیات</span>
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Bottom Summary Bar for Internal */}
-                <div className="bg-slate-50 border-t border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-4 text-slate-600 font-bold">
-                    <span>تعداد طلاب: {calculatedTuitions.length} نفر</span>
-                    <span>•</span>
-                    <span>جمع کل کسورات: {(totalType1DeductionsSum + totalType2DeductionsSum).toLocaleString('fa-IR')} تومان</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-600 font-bold">مجموع نهایی پرداختی شهریه:</span>
-                    <span className="text-base font-black text-emerald-800 font-mono">
-                      {totalNetPayoutSum.toLocaleString('fa-IR')} تومان
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Bottom Action Banner: Finalize Tuition Period */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 rounded-3xl shadow-lg border border-indigo-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 size={20} className="text-emerald-400" />
-                <h3 className="font-black text-sm text-white">ثبت نهایی و انتقال دوره به بایگانی شهریه</h3>
-              </div>
-              <p className="text-xs text-slate-300">
-                پس از بررسی و ویرایش‌های موردی، با کلیک بر روی این دکمه این دوره محاسباتی ثبات یافته و در بایگانی ذخیره خواهد شد.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleFinalizeTuitionPeriod}
-              className="px-6 py-3.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs rounded-2xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer hover:scale-[1.02] active:scale-95 shrink-0"
-            >
-              <CheckCheck size={18} />
-              <span>تایید نهایی و انتقال دوره به بایگانی</span>
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  )}
-
-      {/* ============================================================= */}
+            {/* ============================================================= */}
       {/* MODE 3: ARCHIVED PERIODS (مشاهده دوره‌های شهریه {بایگانی})     */}
       {/* ============================================================= */}
       {pageMode === 'archived_periods' && (
@@ -3096,8 +1901,8 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
               </div>
             </div>
 
-            <span className="px-3 py-1.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold font-mono">
-              {tuitionPeriods.length} دوره بایگانی شده
+            <span className="px-3 py-1.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold font-mono tabular-nums">
+              {archivedPeriods.length} دوره بایگانی شده
             </span>
           </div>
 
@@ -3153,21 +1958,22 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                     <p className="text-[11px] text-slate-500">لیست تمامی دوره‌های شهریه ثبت نهایی شده به همراه جزئیات کامل</p>
                   </div>
                 </div>
-                <span className="px-3 py-1 bg-indigo-50 text-indigo-800 rounded-xl text-xs font-bold font-mono">
-                  {tuitionPeriods.length} دوره بایگانی
+                <span className="px-3 py-1 bg-indigo-50 text-indigo-800 rounded-xl text-xs font-bold font-mono tabular-nums">
+                  {archivedPeriods.length} دوره بایگانی
                 </span>
               </div>
 
-              {tuitionPeriods.length === 0 ? (
+              {archivedPeriods.length === 0 ? (
                 <div className="text-center py-12 space-y-3">
                   <BookOpen size={40} className="mx-auto text-slate-300" />
                   <p className="text-xs text-slate-500 font-bold">هنوز هیچ دوره شهریه‌ای ثبت نهایی نشده است.</p>
                   <button
                     type="button"
                     onClick={() => {
-                      setNewPeriodTitle(`شهریه دوره ${today.substring(0, 7)}`);
-                      setNewPeriodStartDate(defaultStart);
-                      setNewPeriodEndDate(today);
+                      const cyc = getDefaultTuitionCycle(0);
+                      setNewPeriodTitle(cyc.title);
+                      setNewPeriodStartDate(cyc.startDate);
+                      setNewPeriodEndDate(cyc.endDate);
                       setIsNewPeriodModalOpen(true);
                     }}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5"
@@ -3178,7 +1984,7 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {tuitionPeriods.map(period => (
+                  {archivedPeriods.map(period => (
                     <div
                       key={period.id}
                       className="bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-2xl p-4 transition-all space-y-3 flex flex-col justify-between"
@@ -3816,801 +2622,19 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
       )}
 
       {/* ------------------------------------------------------------- */}
-      {/* MODAL 1: تنظیمات جامع فرمول محاسبه شهریه                       */}
+      {/* MODAL 1: تنظیمات مستقل محاسبه شهریه و قوانین مالی             */}
       {/* ------------------------------------------------------------- */}
-      <AnimatePresence>
-        {isSettingsModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden my-8"
-              dir="rtl"
-            >
-              <div className="p-6 bg-slate-900 text-white flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <SlidersHorizontal size={20} className="text-emerald-400" />
-                  <div>
-                    <h3 className="text-base font-black">تنظیمات جامع فرمول و فاکتورهای محاسبه شهریه</h3>
-                    <p className="text-xs text-slate-400 mt-0.5">تعیین ضوابط تاثیر تاهل، مطالعه، غیبت، مشاوره، نهار و وام</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsModalOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-all cursor-pointer"
-                >
-                  <X size={20} />
-                </button>
-              </div>
+      <TuitionSettingsModal
+        isOpen={isSettingsModalOpen}
+        onClose={() => setIsSettingsModalOpen(false)}
+        settings={settings}
+        setSettings={setSettings}
+        destinationAccounts={destinationAccounts}
+        claimCategories={claimCategories}
+        onSave={handleSaveSettings}
+      />
 
-              <form onSubmit={handleSaveSettings} className="p-6 space-y-6 max-h-[75vh] overflow-y-auto text-xs">
-                {/* 1. شهریه پایه و تاهل */}
-                <div className="space-y-4 p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                  <h4 className="font-black text-slate-900 text-sm flex items-center gap-1.5">
-                    <DollarSign size={16} className="text-emerald-600" />
-                    <span>۱. ضوابط شهریه پایه و تاهل</span>
-                  </h4>
-
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={settings.isBaseTuitionEqualForMarried}
-                        onChange={e => setSettings({ ...settings, isBaseTuitionEqualForMarried: e.target.checked })}
-                        className="rounded text-emerald-600 w-4 h-4"
-                      />
-                      <span>آیا برای متاهلین و مجردین، شهریه پایه یکسان است؟</span>
-                    </label>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-1">
-                        شهریه پایه مجردین (تومان):
-                      </label>
-                      <input
-                        type="number"
-                        value={settings.singleBaseTuition || settings.baseSingleTuition || 2000000}
-                        onChange={e => setSettings({ ...settings, singleBaseTuition: Number(e.target.value), baseSingleTuition: Number(e.target.value) })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                      />
-                    </div>
-
-                    {!settings.isBaseTuitionEqualForMarried && (
-                      <div>
-                        <label className="block text-slate-600 font-bold mb-1">
-                          شهریه پایه متاهلین (تومان):
-                        </label>
-                        <input
-                          type="number"
-                          value={settings.marriedBaseTuition || settings.baseMarriedTuition || 3200000}
-                          onChange={e => setSettings({ ...settings, marriedBaseTuition: Number(e.target.value), baseMarriedTuition: Number(e.target.value) })}
-                          className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* شرط تاهل */}
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={settings.hasMarriageBonus ?? true}
-                        onChange={e => setSettings({ ...settings, hasMarriageBonus: e.target.checked })}
-                        className="rounded text-emerald-600 w-4 h-4"
-                      />
-                      <span className="text-slate-900">آیا تاهل سبب افزایش شهریه می‌شود؟</span>
-                    </label>
-
-                    {(settings.hasMarriageBonus ?? true) && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-                        <div>
-                          <label className="block text-slate-600 font-bold mb-1">نوع محاسبه افزایش تاهل:</label>
-                          <select
-                            value={settings.marriageBonusType || 'percentage'}
-                            onChange={e => setSettings({ ...settings, marriageBonusType: e.target.value as any })}
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                          >
-                            <option value="percentage">افزایش درصدی از شهریه پایه</option>
-                            <option value="fixed">مبلغ تومانی ثابت</option>
-                          </select>
-                        </div>
-
-                        {settings.marriageBonusType === 'percentage' ? (
-                          <div>
-                            <label className="block text-slate-600 font-bold mb-1">درصد اضافه بابت تاهل (%):</label>
-                            <input
-                              type="number"
-                              value={settings.marriageBonusPercent || 25}
-                              onChange={e => setSettings({ ...settings, marriageBonusPercent: Number(e.target.value) })}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                            />
-                          </div>
-                        ) : (
-                          <div>
-                            <label className="block text-slate-600 font-bold mb-1">مبلغ اضافه بابت تاهل (تومان):</label>
-                            <input
-                              type="number"
-                              value={settings.marriageBonusAmount || 1000000}
-                              onChange={e => setSettings({ ...settings, marriageBonusAmount: Number(e.target.value) })}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* حق اولاد */}
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={settings.hasChildAllowance ?? true}
-                        onChange={e => setSettings({ ...settings, hasChildAllowance: e.target.checked })}
-                        className="rounded text-emerald-600 w-4 h-4"
-                      />
-                      <span className="text-slate-900">آیا حق اولاد داریم؟</span>
-                    </label>
-
-                    {(settings.hasChildAllowance ?? true) && (
-                      <div className="pt-2 border-t border-slate-100">
-                        <label className="block text-slate-600 font-bold mb-1">مبلغ حق اولاد به ازای هر فرزند (تومان):</label>
-                        <input
-                          type="number"
-                          value={settings.childAllowancePerChild || settings.childAllowance || 350000}
-                          onChange={e => setSettings({ ...settings, childAllowancePerChild: Number(e.target.value), childAllowance: Number(e.target.value) })}
-                          className="w-full sm:w-1/2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* تلبس و معمم بودن */}
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={settings.hasTurbanAllowance ?? true}
-                        onChange={e => setSettings({ ...settings, hasTurbanAllowance: e.target.checked })}
-                        className="rounded text-emerald-600 w-4 h-4"
-                      />
-                      <span className="text-slate-900">آیا تلبس و معمم بودن سبب افزایش شهریه می‌شود؟</span>
-                    </label>
-
-                    {(settings.hasTurbanAllowance ?? true) && (
-                      <div className="pt-2 border-t border-slate-100">
-                        <label className="block text-slate-600 font-bold mb-1">مبلغ پاداش تلبس / معمم بودن (تومان):</label>
-                        <input
-                          type="number"
-                          value={settings.turbanAllowance || settings.clericalHabitBonus || 500000}
-                          onChange={e => setSettings({ ...settings, turbanAllowance: Number(e.target.value), clericalHabitBonus: Number(e.target.value) })}
-                          className="w-full sm:w-1/2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* کمک هزینه مسکن */}
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={settings.hasHousingAllowance ?? true}
-                        onChange={e => setSettings({ ...settings, hasHousingAllowance: e.target.checked })}
-                        className="rounded text-emerald-600 w-4 h-4"
-                      />
-                      <span className="text-slate-900">آیا کمک هزینه مسکن پرداخت می‌شود؟</span>
-                    </label>
-
-                    {(settings.hasHousingAllowance ?? true) && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-                        <div>
-                          <label className="block text-slate-600 font-bold mb-1">کمک هزینه مسکن اجاره‌ای (تومان):</label>
-                          <input
-                            type="number"
-                            value={settings.housingAllowanceRented || settings.housingSubsidy || 600000}
-                            onChange={e => setSettings({ ...settings, housingAllowanceRented: Number(e.target.value), housingSubsidy: Number(e.target.value) })}
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-slate-600 font-bold mb-1">کمک هزینه مسکن خوابگاهی / سایر (تومان):</label>
-                          <input
-                            type="number"
-                            value={settings.housingAllowanceDorm || 250000}
-                            onChange={e => setSettings({ ...settings, housingAllowanceDorm: Number(e.target.value) })}
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. ضوابط ساعت مطالعه */}
-                <div className="space-y-4 p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                  <h4 className="font-black text-slate-900 text-sm flex items-center gap-1.5">
-                    <Clock size={16} className="text-indigo-600" />
-                    <span>۲. ضوابط پاداش و جریمه ساعت مطالعه</span>
-                  </h4>
-
-                  {/* بخش الف: پاداش مطالعه مازاد */}
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={settings.studyBonusEnabled}
-                        onChange={e => setSettings({ ...settings, studyBonusEnabled: e.target.checked })}
-                        className="rounded text-emerald-600 w-4 h-4"
-                      />
-                      <span className="text-slate-900">آیا مطالعه مازاد موجب افزایش و پاداش شهریه شود؟</span>
-                    </label>
-
-                    {settings.studyBonusEnabled && (
-                      <div className="space-y-3 pt-2 border-t border-slate-100">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-slate-600 font-bold mb-1">مبنای سنجش مطالعه مازاد:</label>
-                            <select
-                              value={settings.studyBonusBase || 'mandatory'}
-                              onChange={e => setSettings({ ...settings, studyBonusBase: e.target.value as any })}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                            >
-                              <option value="mandatory">نسبت به موظفی استاندارد</option>
-                              <option value="average">نسبت به میانگین مطالعه کل طلاب</option>
-                            </select>
-                          </div>
-
-                          <div className="flex items-center pt-6">
-                            <label className="flex items-center gap-2 cursor-pointer font-bold text-indigo-700">
-                              <input
-                                type="checkbox"
-                                checked={settings.studyBonusTiered ?? false}
-                                onChange={e => setSettings({ ...settings, studyBonusTiered: e.target.checked })}
-                                className="rounded text-indigo-600 w-4 h-4"
-                              />
-                              <span>محاسبه پاداش به صورت پله‌ای انجام شود؟</span>
-                            </label>
-                          </div>
-                        </div>
-
-                        {settings.studyBonusTiered ? (
-                          <div className="p-3 bg-indigo-50/50 rounded-xl border border-indigo-100 space-y-3">
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-indigo-950 text-xs">
-                                تعریف پله‌های پاداش مطالعه (حداکثر ۵ پله) - تجمیعی:
-                              </span>
-                              {(settings.studyBonusTiers?.length || 0) < 5 && (
-                                <button
-                                  type="button"
-                                  onClick={handleAddBonusTier}
-                                  className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-700 cursor-pointer transition-all flex items-center gap-1"
-                                >
-                                  <Plus size={14} />
-                                  <span>افزودن پله</span>
-                                </button>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-indigo-800">
-                              * در محاسبه تجمیعی، هر پله‌ای که طلبه حد نصاب آن را کسب کند پاداش آن پله به همراه پله‌های قبلی به او تعلق می‌گیرد.
-                            </p>
-
-                            <div className="space-y-2">
-                              {(settings.studyBonusTiers || []).map((tier, idx) => (
-                                <div key={tier.id || idx} className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-white p-2.5 rounded-lg border border-indigo-200">
-                                  <span className="px-2 py-1 bg-indigo-100 text-indigo-800 rounded font-black text-xs min-w-[55px] text-center">
-                                    پله {idx + 1}
-                                  </span>
-                                  <div className="flex items-center gap-1 text-xs text-slate-600 flex-1">
-                                    <span>از</span>
-                                    <input
-                                      type="number"
-                                      value={tier.minMinutes}
-                                      onChange={e => handleUpdateBonusTier(idx, 'minMinutes', Number(e.target.value))}
-                                      className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-center"
-                                    />
-                                    <span>تا</span>
-                                    <input
-                                      type="number"
-                                      value={tier.maxMinutes}
-                                      onChange={e => handleUpdateBonusTier(idx, 'maxMinutes', Number(e.target.value))}
-                                      className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-center"
-                                    />
-                                    <span>دقیقه مازاد:</span>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 text-xs text-slate-700">
-                                    <span className="font-bold">پاداش:</span>
-                                    <input
-                                      type="number"
-                                      value={tier.amount}
-                                      onChange={e => handleUpdateBonusTier(idx, 'amount', Number(e.target.value))}
-                                      className="w-28 px-2 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-emerald-700 font-bold text-center"
-                                    />
-                                    <span>تومان</span>
-                                  </div>
-                                  {(settings.studyBonusTiers?.length || 0) > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveBonusTier(idx)}
-                                      className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer transition-all"
-                                      title="حذف پله"
-                                    >
-                                      <Trash2 size={15} />
-                                    </button>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">
-                                حداقل دقیقه مازاد برای پاداش:
-                              </label>
-                              <input
-                                type="number"
-                                value={settings.studyBonusThresholdMinutes || 60}
-                                onChange={e => setSettings({ ...settings, studyBonusThresholdMinutes: Number(e.target.value) })}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">نوع محاسبه پاداش خطی:</label>
-                              <select
-                                value={settings.studyBonusCalculationType || 'per_hour'}
-                                onChange={e => setSettings({ ...settings, studyBonusCalculationType: e.target.value as any })}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                              >
-                                <option value="per_hour">به ازای هر ساعت مازاد</option>
-                                <option value="fixed">مبلغ ثابت کلی</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">
-                                {settings.studyBonusCalculationType === 'fixed' ? 'مبلغ ثابت پاداش (تومان):' : 'پاداش هر ساعت مازاد (تومان):'}
-                              </label>
-                              <input
-                                type="number"
-                                value={settings.studyBonusCalculationType === 'fixed' ? (settings.studyBonusFixedAmount || 150000) : (settings.studyBonusRatePerHour || 30000)}
-                                onChange={e => {
-                                  if (settings.studyBonusCalculationType === 'fixed') {
-                                    setSettings({ ...settings, studyBonusFixedAmount: Number(e.target.value) });
-                                  } else {
-                                    setSettings({ ...settings, studyBonusRatePerHour: Number(e.target.value), studyBonusPerHour: Number(e.target.value) });
-                                  }
-                                }}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* بخش ب: جریمه کسری مطالعه */}
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={settings.studyPenaltyEnabled}
-                        onChange={e => setSettings({ ...settings, studyPenaltyEnabled: e.target.checked })}
-                        className="rounded text-rose-600 w-4 h-4"
-                      />
-                      <span className="text-slate-900">آیا کسری مطالعه موجب کسر از شهریه شود؟</span>
-                    </label>
-
-                    {settings.studyPenaltyEnabled && (
-                      <div className="space-y-3 pt-2 border-t border-slate-100">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-slate-600 font-bold mb-1">مبنای سنجش کسری مطالعه:</label>
-                            <select
-                              value={settings.studyPenaltyBase || (settings.studyPenaltyThreshold === 'below_average' ? 'average' : 'mandatory')}
-                              onChange={e => setSettings({ ...settings, studyPenaltyBase: e.target.value as any, studyPenaltyThreshold: e.target.value === 'average' ? 'below_average' : 'below_mandatory' })}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                            >
-                              <option value="mandatory">کسری نسبت به موظفی استاندارد</option>
-                              <option value="average">کسری نسبت به میانگین مطالعه کل طلاب</option>
-                            </select>
-                          </div>
-
-                          <div className="flex items-center pt-6">
-                            <label className="flex items-center gap-2 cursor-pointer font-bold text-rose-700">
-                              <input
-                                type="checkbox"
-                                checked={settings.studyPenaltyTiered ?? false}
-                                onChange={e => setSettings({ ...settings, studyPenaltyTiered: e.target.checked })}
-                                className="rounded text-rose-600 w-4 h-4"
-                              />
-                              <span>محاسبه کسر جریمه به صورت پله‌ای انجام شود؟</span>
-                            </label>
-                          </div>
-                        </div>
-
-                        {settings.studyPenaltyTiered ? (
-                          <div className="p-3 bg-rose-50/50 rounded-xl border border-rose-100 space-y-3">
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-rose-950 text-xs">
-                                تعریف پله‌های کسر کسری مطالعه (حداکثر ۵ پله) - تجمیعی:
-                              </span>
-                              {(settings.studyPenaltyTiers?.length || 0) < 5 && (
-                                <button
-                                  type="button"
-                                  onClick={handleAddPenaltyTier}
-                                  className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-xs font-bold hover:bg-rose-700 cursor-pointer transition-all flex items-center gap-1"
-                                >
-                                  <Plus size={14} />
-                                  <span>افزودن پله</span>
-                                </button>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-rose-800">
-                              * در محاسبه تجمیعی کسری، با عبور کسری مطالعه از هر پله، مبلغ آن پله به همراه پله‌های قبلی از شهریه کسر می‌گردد.
-                            </p>
-
-                            <div className="space-y-2">
-                              {(settings.studyPenaltyTiers || []).map((tier, idx) => (
-                                <div key={tier.id || idx} className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-white p-2.5 rounded-lg border border-rose-200">
-                                  <span className="px-2 py-1 bg-rose-100 text-rose-800 rounded font-black text-xs min-w-[55px] text-center">
-                                    پله {idx + 1}
-                                  </span>
-                                  <div className="flex items-center gap-1 text-xs text-slate-600 flex-1">
-                                    <span>از</span>
-                                    <input
-                                      type="number"
-                                      value={tier.minMinutes}
-                                      onChange={e => handleUpdatePenaltyTier(idx, 'minMinutes', Number(e.target.value))}
-                                      className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-center"
-                                    />
-                                    <span>تا</span>
-                                    <input
-                                      type="number"
-                                      value={tier.maxMinutes}
-                                      onChange={e => handleUpdatePenaltyTier(idx, 'maxMinutes', Number(e.target.value))}
-                                      className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-center"
-                                    />
-                                    <span>دقیقه کسری:</span>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 text-xs text-slate-700">
-                                    <span className="font-bold">کسر جریمه:</span>
-                                    <input
-                                      type="number"
-                                      value={tier.amount}
-                                      onChange={e => handleUpdatePenaltyTier(idx, 'amount', Number(e.target.value))}
-                                      className="w-28 px-2 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-rose-700 font-bold text-center"
-                                    />
-                                    <span>تومان</span>
-                                  </div>
-                                  {(settings.studyPenaltyTiers?.length || 0) > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemovePenaltyTier(idx)}
-                                      className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer transition-all"
-                                      title="حذف پله"
-                                    >
-                                      <Trash2 size={15} />
-                                    </button>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">نوع محاسبه جریمه خطی:</label>
-                              <select
-                                value={settings.studyPenaltyCalculationType || 'per_hour'}
-                                onChange={e => setSettings({ ...settings, studyPenaltyCalculationType: e.target.value as any })}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                              >
-                                <option value="per_hour">به ازای هر ساعت کسری</option>
-                                <option value="fixed">مبلغ ثابت کلی</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">
-                                {settings.studyPenaltyCalculationType === 'fixed' ? 'مبلغ ثابت کسر کسری (تومان):' : 'جریمه کسر هر ساعت کسری (تومان):'}
-                              </label>
-                              <input
-                                type="number"
-                                value={settings.studyPenaltyCalculationType === 'fixed' ? (settings.studyPenaltyFixedAmount || 100000) : (settings.studyPenaltyRatePerHour || 25000)}
-                                onChange={e => {
-                                  if (settings.studyPenaltyCalculationType === 'fixed') {
-                                    setSettings({ ...settings, studyPenaltyFixedAmount: Number(e.target.value) });
-                                  } else {
-                                    setSettings({ ...settings, studyPenaltyRatePerHour: Number(e.target.value), studyPenaltyPerHour: Number(e.target.value) });
-                                  }
-                                }}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 3. ضوابط غیبت و حضور و غیاب */}
-                <div className="space-y-4 p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                  <h4 className="font-black text-slate-900 text-sm flex items-center gap-1.5">
-                    <CheckSquare size={16} className="text-rose-600" />
-                    <span>۳. ضوابط کسر غیبت‌های کلاسی</span>
-                  </h4>
-
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-3">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={settings.absenceDeductionEnabled ?? true}
-                        onChange={e => setSettings({ ...settings, absenceDeductionEnabled: e.target.checked })}
-                        className="rounded text-rose-600 w-4 h-4"
-                      />
-                      <span className="text-slate-900">آیا غیبت‌ها موجب کسر از شهریه بشود؟</span>
-                    </label>
-
-                    {(settings.absenceDeductionEnabled ?? true) && (
-                      <div className="space-y-3 pt-2 border-t border-slate-100">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-slate-600 font-bold mb-1">روش کسر غیبت:</label>
-                            <select
-                              value={settings.absenceDeductionMode || 'unexcused_only'}
-                              onChange={e => setSettings({ ...settings, absenceDeductionMode: e.target.value as any })}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                            >
-                              <option value="unexcused_only">تنها غیبت‌های غیرموجه موجب کسر شهریه شود</option>
-                              <option value="both_different">غیبت غیرموجه به یک میزان و غیبت موجه به میزانی دیگر کسر شود</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-slate-600 font-bold mb-1">نوع محاسبه کسر غیبت غیرموجه:</label>
-                            <select
-                              value={settings.absencePenaltyUnexcusedType || 'fixed'}
-                              onChange={e => setSettings({ ...settings, absencePenaltyUnexcusedType: e.target.value as any })}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                            >
-                              <option value="fixed">مبلغ تومانی ثابت به ازای هر جلسه</option>
-                              <option value="percentage">درصدی از شهریه پایه به ازای هر جلسه</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                          {settings.absencePenaltyUnexcusedType === 'percentage' ? (
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">
-                                درصد کسر به ازای هر جلسه غیبت غیرموجه (%):
-                              </label>
-                              <input
-                                type="number"
-                                value={settings.absencePenaltyUnexcusedPercent || 4}
-                                onChange={e => setSettings({ ...settings, absencePenaltyUnexcusedPercent: Number(e.target.value) })}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                              />
-                            </div>
-                          ) : (
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">
-                                مبلغ کسر هر جلسه غیبت غیرموجه (تومان):
-                              </label>
-                              <input
-                                type="number"
-                                value={settings.absencePenaltyUnexcusedAmount || 90000}
-                                onChange={e => setSettings({ ...settings, absencePenaltyUnexcusedAmount: Number(e.target.value), absencePenaltyPerSession: Number(e.target.value) })}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                              />
-                            </div>
-                          )}
-
-                          {settings.absenceDeductionMode === 'both_different' && (
-                            <div>
-                              <label className="block text-slate-600 font-bold mb-1">
-                                مبلغ کسر هر جلسه غیبت موجه (تومان):
-                              </label>
-                              <input
-                                type="number"
-                                value={settings.absencePenaltyExcusedAmount || 25000}
-                                onChange={e => setSettings({ ...settings, absencePenaltyExcusedAmount: Number(e.target.value) })}
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 4. ارزیابی کلاس‌های مشاوره */}
-                <div className="space-y-3 p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                  <h4 className="font-black text-slate-900 text-sm flex items-center gap-1.5">
-                    <BookCheck size={16} className="text-teal-600" />
-                    <span>۴. پاداش نمرات ارزیابی کلاس‌های مشاوره</span>
-                  </h4>
-                  <p className="text-[11px] text-slate-500">
-                    تعیین مبلغ اضافه به شهریه به ازای دریافت هر نمره الف، ب یا ج در کلاس‌های مشاوره
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-1">
-                        پاداش هر نمره «الف» (تومان):
-                      </label>
-                      <input
-                        type="number"
-                        value={settings.counselingGradeABonus ?? 30000}
-                        onChange={e => setSettings({ ...settings, counselingGradeABonus: Number(e.target.value) })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-1">
-                        پاداش هر نمره «ب» (تومان):
-                      </label>
-                      <input
-                        type="number"
-                        value={settings.counselingGradeBBonus ?? 15000}
-                        onChange={e => setSettings({ ...settings, counselingGradeBBonus: Number(e.target.value) })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-1">
-                        پاداش هر نمره «ج» (تومان):
-                      </label>
-                      <input
-                        type="number"
-                        value={settings.counselingGradeCBonus ?? 0}
-                        onChange={e => setSettings({ ...settings, counselingGradeCBonus: Number(e.target.value) })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-emerald-500"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 5. نهار، وام و صندوق قرض‌الحسنه و بانک بدهی‌ها */}
-                <div className="space-y-4 p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                  <h4 className="font-black text-slate-900 text-sm flex items-center gap-1.5">
-                    <UtensilsCrossed size={16} className="text-amber-600" />
-                    <span>۵. ضوابط نهار، اقساط وام، صندوق قرض‌الحسنه و بانک بدهی‌ها</span>
-                  </h4>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-1">
-                        هزینه روزانه نهار (تومان):
-                      </label>
-                      <input
-                        type="number"
-                        value={settings.dailyLunchCost || 45000}
-                        onChange={e => setSettings({ ...settings, dailyLunchCost: Number(e.target.value), lunchCostPerDay: Number(e.target.value) })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-1">
-                        هزینه روزانه شام (تومان):
-                      </label>
-                      <input
-                        type="number"
-                        value={settings.dailyDinnerCost || settings.dinnerCostPerDay || 35000}
-                        onChange={e => setSettings({ ...settings, dailyDinnerCost: Number(e.target.value), dinnerCostPerDay: Number(e.target.value) })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center pt-5">
-                      <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={settings.deductActiveLoans}
-                          onChange={e => setSettings({ ...settings, deductActiveLoans: e.target.checked })}
-                          className="rounded text-emerald-600 w-4 h-4"
-                        />
-                        <span>اعمال کسر اقساط وام‌های فعال</span>
-                      </label>
-                    </div>
-
-                    <div className="flex items-center pt-5">
-                      <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={settings.deductFundContribution}
-                          onChange={e => setSettings({ ...settings, deductFundContribution: e.target.checked })}
-                          className="rounded text-emerald-600 w-4 h-4"
-                        />
-                        <span>اعمال کسر کمک مالی به صندوق</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* عناوینی که در بانک بدهی‌ها ایجاد شده است */}
-                  <div className="pt-3 border-t border-slate-200">
-                    <div className="flex items-center justify-between mb-2">
-                      <label className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                        <HandCoins size={14} className="text-emerald-600" />
-                        <span>عناوین مجاز کسر از بانک بدهی‌ها در محاسبه این دوره:</span>
-                      </label>
-                      <span className="text-[10px] text-slate-500">
-                        (عناوینی که تیک می‌خورند در کسر شهریه این دوره محاسبه خواهند شد)
-                      </span>
-                    </div>
-
-                    {claimCategories.length === 0 ? (
-                      <p className="text-slate-400 text-xs italic bg-white p-3 rounded-xl border border-slate-200">
-                        هنوز عنوانی در بانک بدهی‌ها ثبت نشده است. عناوین ثبت‌شده در بخش مدیریت مطالبات در اینجا برای انتخاب ظاهر می‌شوند.
-                      </p>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                        {claimCategories.map(cat => {
-                          const isChecked = !settings.enabledClaimCategoryIds || settings.enabledClaimCategoryIds.length === 0 || settings.enabledClaimCategoryIds.includes(cat.id);
-                          return (
-                            <label key={cat.id} className="flex items-center gap-2 p-2.5 rounded-xl bg-white border border-slate-200 hover:border-emerald-400 cursor-pointer transition-all">
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={e => {
-                                  const current = settings.enabledClaimCategoryIds && settings.enabledClaimCategoryIds.length > 0
-                                    ? settings.enabledClaimCategoryIds
-                                    : claimCategories.map(c => c.id);
-                                  let nextList: string[];
-                                  if (e.target.checked) {
-                                    nextList = [...current, cat.id];
-                                  } else {
-                                    nextList = current.filter(id => id !== cat.id);
-                                  }
-                                  setSettings({ ...settings, enabledClaimCategoryIds: nextList });
-                                }}
-                                className="rounded text-emerald-600 w-4 h-4"
-                              />
-                              <div className="truncate">
-                                <span className="font-bold text-slate-800 text-xs block truncate">{cat.title}</span>
-                                <span className="text-[9px] text-slate-400">
-                                  {cat.targetType === 'teacher' ? 'مربوط به اساتید' : cat.targetType === 'staff' ? 'مربوط به کارکنان' : 'مربوط به طلاب'}
-                                </span>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Buttons */}
-                <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setIsSettingsModalOpen(false)}
-                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer transition-all"
-                  >
-                    انصراف
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer transition-all shadow-md flex items-center gap-1.5"
-                  >
-                    <Check size={16} />
-                    <span>ذخیره و اعمال تنظیمات</span>
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ------------------------------------------------------------- */}
+            {/* ------------------------------------------------------------- */}
       {/* MODAL 2: ایجاد دوره پرداخت شهریه                             */}
       {/* ------------------------------------------------------------- */}
       <AnimatePresence>
@@ -5115,6 +3139,37 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
                         <td className="p-2 border-l border-slate-300">حواله تجمیعی صندوق</td>
                         <td className="p-2 font-mono font-bold text-left">{totalQardFundTransferSum.toLocaleString('fa-IR')}</td>
                       </tr>
+                      {totalResearchTransferSum > 0 && (
+                        <tr>
+                          <td className="p-2 border-l border-slate-300 font-mono">+</td>
+                          <td className="p-2 border-l border-slate-300 font-bold">حساب مسئول پژوهش</td>
+                          <td className="p-2 border-l border-slate-300 font-mono text-[11px]">
+                            {destinationAccounts.find(a => a.id === settings.researchAccountId)?.shebaNumber || 'حساب پژوهش'}
+                          </td>
+                          <td className="p-2 border-l border-slate-300">حواله درون‌سازمانی</td>
+                          <td className="p-2 font-mono font-bold text-left">{totalResearchTransferSum.toLocaleString('fa-IR')}</td>
+                        </tr>
+                      )}
+                      {totalEducationTransferSum > 0 && (
+                        <tr>
+                          <td className="p-2 border-l border-slate-300 font-mono">+</td>
+                          <td className="p-2 border-l border-slate-300 font-bold">حساب مسئول آموزش</td>
+                          <td className="p-2 border-l border-slate-300 font-mono text-[11px]">
+                            {destinationAccounts.find(a => a.id === settings.educationAccountId)?.shebaNumber || 'حساب آموزش'}
+                          </td>
+                          <td className="p-2 border-l border-slate-300">حواله درون‌سازمانی</td>
+                          <td className="p-2 font-mono font-bold text-left">{totalEducationTransferSum.toLocaleString('fa-IR')}</td>
+                        </tr>
+                      )}
+                      {totalOtherTransferSum > 0 && (
+                        <tr>
+                          <td className="p-2 border-l border-slate-300 font-mono">+</td>
+                          <td className="p-2 border-l border-slate-300 font-bold">سایر حساب‌های مقصد</td>
+                          <td className="p-2 border-l border-slate-300 font-mono text-[11px]">سایر حواله‌های انتقالی</td>
+                          <td className="p-2 border-l border-slate-300">حواله درون‌سازمانی</td>
+                          <td className="p-2 font-mono font-bold text-left">{totalOtherTransferSum.toLocaleString('fa-IR')}</td>
+                        </tr>
+                      )}
                       <tr>
                         <td className="p-2 border-l border-slate-300 font-mono">۴</td>
                         <td className="p-2 border-l border-slate-300 font-bold">حساب‌های بانکی طلاب (فایل تسویه پایا)</td>
@@ -5688,6 +3743,26 @@ export default function StudentActivityAndTuition({ onNavigateTab }: StudentActi
           </div>
         )}
       </AnimatePresence>
+
+      {/* Slide-over Student Financial Dossier Drawer (Read-Only source + Finance overrides) */}
+      <StudentFinancialDossierDrawer
+        row={activeDossierRow}
+        studyPeriods={studyAggregationResult.periods}
+        settings={settings}
+        onClose={() => setDossierStudentId(null)}
+        onUpdateOverride={handleUpdateOverride}
+        onResetAllOverrides={handleResetStudentOverrides}
+        onOpenDebtModal={studentId => {
+          const row = allReviewRows.find(r => r.student.id === studentId);
+          setDossierStudentId(null);
+          if (row) {
+            setSelectedStudentForDebtDetail({
+              studentId: row.student.id,
+              studentName: formatStudentDisplayName(row.student)
+            });
+          }
+        }}
+      />
     </div>
   );
 }
